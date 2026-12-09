@@ -7,7 +7,7 @@ Use Python 3.12. From the repository root, create the environment and run the of
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python -m unittest discover -s tests -v
 ```
 
 The smoke fixture checks UTF-8 input, float64 frequency arithmetic and headless PNG rendering.
