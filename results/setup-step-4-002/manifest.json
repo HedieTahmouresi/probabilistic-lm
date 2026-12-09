@@ -1,0 +1,38 @@
+{
+  "command": [
+    "env",
+    "PYTHONPATH=src",
+    ".venv/bin/python",
+    "experiments/split_pilot.py",
+    "experiments/split-pilot.json",
+    "results/setup-step-4-002"
+  ],
+  "revision": null,
+  "git_status": [
+    "?? .gitignore",
+    "?? README.md",
+    "?? data/",
+    "?? experiments/",
+    "?? requirements.txt",
+    "?? results/",
+    "?? src/",
+    "?? tests/"
+  ],
+  "python": "3.12.3",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "numpy": "2.2.6",
+  "code_sha256": {
+    "src/probabilistic_lm/data.py": "30f675b689aa63bda9f6b700f48373640f50c9d1fd302511c747ea0f6128c179",
+    "experiments/split_pilot.py": "ae4a6af5d113f443c8e3141fa5c61601aa73340fd180cf55c07e03c49f0515bc"
+  },
+  "config_sha256": "2560c286253ef6771a5f3f6da6e233613fc77cfc96b9144ef0182d9783b41f9e",
+  "status": "passed",
+  "seconds": 0.1259772850025911,
+  "artifacts_sha256": {
+    "cross_split_duplicates.json": "f00e06cc6ab7c5bbfec675e43ec3966f2ae3f25c642a317fd31a5cb0aef2e2c5",
+    "passages.csv": "bfc51ce76239c5f634c0115b9b6c683a1724dca288aa9109f81424e38587a680",
+    "resolved_config.json": "8c3aeb125185cae52d879247379bf9d0d4a143200d485148a708e8d55501d3d2",
+    "summary.json": "2bb19349e8ebe87c52e07213d94c6ceda390a24b0c9a1a8265820d8ce36f64fb",
+    "train_lengths.csv": "1abb7772630f502224e8d8b627bc8c1ac9c748edb128e11cbb7c7795b6c1e9fd"
+  }
+}
