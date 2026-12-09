@@ -1,0 +1,23 @@
+{
+  "model": "fixture",
+  "vocabulary": [
+    "cat",
+    "dog"
+  ],
+  "rows": [
+    {
+      "split": "fixture",
+      "passage_id": 0,
+      "position": 1,
+      "observed_token_id": 1,
+      "log_probability": -1.3862943611198906
+    },
+    {
+      "split": "fixture",
+      "passage_id": 1,
+      "position": 2,
+      "observed_token_id": 1,
+      "log_probability": -0.6931471805599453
+    }
+  ]
+}
