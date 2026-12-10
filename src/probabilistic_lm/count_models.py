@@ -1,17 +1,19 @@
 """Sparse count language models and categorical predictions."""
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 
-from probabilistic_lm.tokenization import EOS, FIRST_SOURCE_ID, UNK, Vocabulary, model_sequence
+from probabilistic_lm.tokenization import BOS, EOS, FIRST_SOURCE_ID, UNK, Vocabulary, model_sequence
 
 
-class UnigramModel:
-    """Fit one categorical row on encoded passages and their EOS targets."""
+class CountModel:
+    """Fit sparse unigram or bigram rows on encoded passages and EOS targets."""
 
     def __init__(self, passages: Iterable[Sequence[int]], vocabulary: Vocabulary,
-                 estimator: str, *, alpha: float | None = None):
+                 estimator: str, *, order: int, alpha: float | None = None):
+        if order not in (1, 2):
+            raise ValueError("model order must be 1 or 2")
         if estimator == "mle" and alpha is None:
             pseudocount = 0.0
         elif (estimator == "map" and alpha is not None
@@ -26,30 +28,65 @@ class UnigramModel:
 
         stop_id = FIRST_SOURCE_ID + len(vocabulary.source_tokens)
         self.target_ids = range(EOS, stop_id)
-        self._counts: Counter[int] = Counter()
+        self._context_length = order - 1
+        self._estimator = estimator
+        counts: dict[tuple[int, ...], Counter[int]] = defaultdict(Counter)
         for passage in passages:
             if any(not UNK <= token_id < stop_id for token_id in passage):
                 raise ValueError("passages must contain source IDs or UNK")
-            self._counts.update(model_sequence(passage, order=1))
-        if not self._counts:
+            sequence = model_sequence(passage, order)
+            for position in range(self._context_length, len(sequence)):
+                context = tuple(sequence[position - self._context_length:position])
+                target = sequence[position]
+                counts[context][target] += 1
+                if order == 2 and estimator == "mle":
+                    counts[()][target] += 1
+        if not counts:
             raise ValueError("fitting requires at least one prediction target")
 
         self._pseudocount = pseudocount
         # Scale the row weights so a large finite alpha cannot overflow the total.
         self._scale = max(1.0, pseudocount)
-        self._normalizer = (self._counts.total() / self._scale
-                            + len(self.target_ids) * (pseudocount / self._scale))
+        prior_mass = len(self.target_ids) * (pseudocount / self._scale)
+        self._rows = {context: (row, row.total() / self._scale + prior_mass)
+                      for context, row in counts.items()}
 
-    def predict(self) -> tuple[float, ...]:
-        """Return probabilities for EOS, UNK and source IDs in vocabulary order."""
-        return tuple((self._counts[token_id] + self._pseudocount)
-                     / self._scale / self._normalizer for token_id in self.target_ids)
+    def _row(self, history: Sequence[int]) -> tuple[Counter[int], float] | None:
+        start = max(0, len(history) - self._context_length)
+        suffix = tuple(history[start:])
+        context = (BOS,) * (self._context_length - len(suffix)) + suffix
+        row = self._rows.get(context)
+        if row is None and self._estimator == "mle":
+            return self._rows[()]
+        return row
 
-    def log_probability(self, target_id: int) -> float:
+    def predict(self, history: Sequence[int] = ()) -> tuple[float, ...]:
+        """Return the ordered EOS, UNK and source probabilities after a history."""
+        row = self._row(history)
+        if row is None:
+            return (1 / len(self.target_ids),) * len(self.target_ids)
+        counts, normalizer = row
+        return tuple((counts[token_id] + self._pseudocount)
+                     / self._scale / normalizer for token_id in self.target_ids)
+
+    def log_probability(self, target_id: int, history: Sequence[int] = ()) -> float:
         """Return a target's natural log probability, with -inf for a true zero."""
         if target_id not in self.target_ids:
             raise ValueError("target ID is outside the prediction support")
-        weight = self._counts[target_id] + self._pseudocount
+        row = self._row(history)
+        if row is None:
+            return -math.log(len(self.target_ids))
+        counts, normalizer = row
+        weight = counts[target_id] + self._pseudocount
         if weight == 0:
             return -math.inf
-        return math.log(weight) - math.log(self._scale) - math.log(self._normalizer)
+        return math.log(weight) - math.log(self._scale) - math.log(normalizer)
+
+
+
+class UnigramModel(CountModel):
+    """Fit a single categorical row with no conditioning history."""
+
+    def __init__(self, passages: Iterable[Sequence[int]], vocabulary: Vocabulary,
+                 estimator: str, *, alpha: float | None = None):
+        super().__init__(passages, vocabulary, estimator, order=1, alpha=alpha)

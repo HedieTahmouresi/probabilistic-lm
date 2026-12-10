@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from probabilistic_lm.count_models import UnigramModel
+from probabilistic_lm.count_models import CountModel, UnigramModel
 from probabilistic_lm.tokenization import BOS, UNK, Vocabulary
 
 
@@ -40,3 +40,29 @@ class UnigramTests(unittest.TestCase):
                                math.log(2 / 9), delta=1e-12)
         with self.assertRaises(ValueError):
             mle.log_probability(BOS)
+
+
+class BigramTests(unittest.TestCase):
+    def test_bos_padding_and_estimator_specific_unseen_contexts(self):
+        vocabulary = Vocabulary(["A", "B"])
+        a, b = vocabulary.encode(["A", "B"])
+        passages = [[a, a], [a], []]
+        mle = CountModel(passages, vocabulary, "mle", order=2)
+        self.assertEqual(mle.predict(), (0, 0, 1, 0))
+        self.assertEqual(mle.predict([BOS]), (0, 0, 1, 0))
+        self.assertEqual(mle.predict([BOS, a]), (2 / 3, 0, 1 / 3, 0))
+        self.assertEqual(mle.log_probability(b, [a]), -math.inf)
+
+        # The full training targets are three A and two EOS. B never precedes a target.
+        cases = (
+            ("mle", None, (2 / 5, 0, 3 / 5, 0)),
+            ("map", 1, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
+            ("map", 2, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
+            ("bayesian", 2, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
+        )
+        for estimator, alpha, expected in cases:
+            with self.subTest(estimator=estimator, alpha=alpha):
+                model = CountModel(passages, vocabulary, estimator, order=2, alpha=alpha)
+                self.assertEqual(model.predict([b]), expected)
+                self.assertAlmostEqual(model.log_probability(a, [b]),
+                                       math.log(expected[2]), delta=1e-12)
