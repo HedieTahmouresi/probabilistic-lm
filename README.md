@@ -29,3 +29,16 @@ Both sources were acquired on December 9, 2026. They decode as strict UTF-8 with
 | *Pride and Prejudice* | 738,046 | 14,537 | Project Gutenberg ebook #1342, UTF-8 transcription of the 1894 George Allen edition |
 
 The Gutenberg input span is the half-open byte interval `[50, 737998)`, from the byte after the opening archive marker's LF through the byte before the closing marker. It retains the edition's front matter and illustration captions. Its SHA-256 is `0ab24fe06fdc27186e8d424a24bf8f9e3f8a6132a1bc4c4b8c36e35379ddc9a6`. Treat a checksum mismatch as a source version change.
+
+## Section 1 training analysis
+
+From the repository root, run the primary experiment and the lag-4 check with the same recipe.
+
+See the [Section 1 report](report.md#1-tokenization-and-descriptive-statistics) for methods, results, figures, and limitations.
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/tokenization_study.py
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/tokenization_study.py --extra-lag 4
+```
+
+Each command prints a fresh directory under `results/`. Its `summary.json` records the resolved configuration, corpus and vocabulary fingerprints, per-lag statistics, and artifact checksums. Read `lag_pairs.csv.gz` with a gzip-aware CSV reader to preserve whitespace tokens.
