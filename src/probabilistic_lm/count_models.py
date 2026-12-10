@@ -8,12 +8,12 @@ from probabilistic_lm.tokenization import BOS, EOS, FIRST_SOURCE_ID, UNK, Vocabu
 
 
 class CountModel:
-    """Fit sparse unigram or bigram rows on encoded passages and EOS targets."""
+    """Fit sparse unigram, bigram or trigram rows on encoded passages and EOS targets."""
 
     def __init__(self, passages: Iterable[Sequence[int]], vocabulary: Vocabulary,
                  estimator: str, *, order: int, alpha: float | None = None):
-        if order not in (1, 2):
-            raise ValueError("model order must be 1 or 2")
+        if order not in (1, 2, 3):
+            raise ValueError("model order must be 1, 2 or 3")
         if estimator == "mle" and alpha is None:
             pseudocount = 0.0
         elif (estimator == "map" and alpha is not None
@@ -39,8 +39,10 @@ class CountModel:
                 context = tuple(sequence[position - self._context_length:position])
                 target = sequence[position]
                 counts[context][target] += 1
-                if order == 2 and estimator == "mle":
-                    counts[()][target] += 1
+                if estimator == "mle":
+                    # Each suffix retains the BOS padding of its own order.
+                    for offset in range(1, len(context) + 1):
+                        counts[context[offset:]][target] += 1
         if not counts:
             raise ValueError("fitting requires at least one prediction target")
 
@@ -56,8 +58,10 @@ class CountModel:
         suffix = tuple(history[start:])
         context = (BOS,) * (self._context_length - len(suffix)) + suffix
         row = self._rows.get(context)
-        if row is None and self._estimator == "mle":
-            return self._rows[()]
+        if self._estimator == "mle":
+            while row is None:
+                context = context[1:]
+                row = self._rows.get(context)
         return row
 
     def predict(self, history: Sequence[int] = ()) -> tuple[float, ...]:

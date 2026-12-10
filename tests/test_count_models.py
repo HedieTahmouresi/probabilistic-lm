@@ -66,3 +66,27 @@ class BigramTests(unittest.TestCase):
                 self.assertEqual(model.predict([b]), expected)
                 self.assertAlmostEqual(model.log_probability(a, [b]),
                                        math.log(expected[2]), delta=1e-12)
+
+
+class TrigramTests(unittest.TestCase):
+    def test_bos_padding_and_longest_observed_suffix(self):
+        vocabulary = Vocabulary(["A", "B", "C"])
+        a, b, c = vocabulary.encode(["A", "B", "C"])
+        model = CountModel([[a, b, a], [b, c]], vocabulary, "mle", order=3)
+
+        # Rows are ordered EOS, UNK, A, B, C.
+        starts = (0, 0, 1 / 2, 1 / 2, 0)
+        self.assertEqual(model.predict(), starts)
+        self.assertEqual(model.predict([BOS, BOS]), starts)
+        self.assertEqual(model.predict([a]), (0, 0, 0, 1, 0))
+        self.assertEqual(model.predict([a]), model.predict([BOS, a]))
+
+        # AB was observed. CB was unseen, but B preceded A and C once each.
+        self.assertEqual(model.predict([a, b]), (0, 0, 1, 0, 0))
+        self.assertEqual(model.log_probability(c, [a, b]), -math.inf)
+        self.assertEqual(model.predict([c, b]), (0, 0, 1 / 2, 0, 1 / 2))
+        self.assertAlmostEqual(model.log_probability(c, [c, b]), math.log(1 / 2),
+                               delta=1e-12)
+
+        # UNK never preceded a target, so the unigram counts supply the row.
+        self.assertEqual(model.predict([a, UNK]), (2 / 7, 0, 2 / 7, 2 / 7, 1 / 7))
