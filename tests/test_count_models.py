@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from probabilistic_lm.count_models import CountModel, UnigramModel
+from probabilistic_lm.count_models import CountModel
 from probabilistic_lm.tokenization import BOS, UNK, Vocabulary
 
 
@@ -19,7 +19,7 @@ class UnigramTests(unittest.TestCase):
         )
         for estimator, alpha, expected in cases:
             with self.subTest(estimator=estimator, alpha=alpha):
-                model = UnigramModel(passages, vocabulary, estimator, alpha=alpha)
+                model = CountModel(passages, vocabulary, estimator, order=1, alpha=alpha)
                 actual = model.predict()
                 self.assertEqual(len(actual), len(expected))
                 self.assertTrue(all(probability >= 0 for probability in actual))
@@ -33,8 +33,8 @@ class UnigramTests(unittest.TestCase):
         unknown_id, = vocabulary.encode(["unseen"])
         self.assertEqual(unknown_id, UNK)
 
-        mle = UnigramModel(passages, vocabulary, "mle")
-        predictive = UnigramModel(passages, vocabulary, "bayesian", alpha=2)
+        mle = CountModel(passages, vocabulary, "mle", order=1)
+        predictive = CountModel(passages, vocabulary, "bayesian", order=1, alpha=2)
         self.assertEqual(mle.log_probability(unknown_id), -math.inf)
         self.assertAlmostEqual(predictive.log_probability(unknown_id),
                                math.log(2 / 9), delta=1e-12)

@@ -85,12 +85,3 @@ class CountModel:
         if weight == 0:
             return -math.inf
         return math.log(weight) - math.log(self._scale) - math.log(normalizer)
-
-
-
-class UnigramModel(CountModel):
-    """Fit a single categorical row with no conditioning history."""
-
-    def __init__(self, passages: Iterable[Sequence[int]], vocabulary: Vocabulary,
-                 estimator: str, *, alpha: float | None = None):
-        super().__init__(passages, vocabulary, estimator, order=1, alpha=alpha)
