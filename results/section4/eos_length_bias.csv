@@ -1,0 +1,9 @@
+model,strategy,num_trials,mean_length,eos_hit_rate,mean_total_log_prob,mean_nll,sample_preview
+char_trigram,greedy,1,160,0.0,-161.5737,1.0098,The the the the the the the the the the the the the the the the the the the the the the the the the 
+char_trigram,beam_b5_unnorm,1,160,0.0,-160.6345,1.004,And the the the the the the the the the the the the the the the the the the the the the the the the 
+char_trigram,beam_b5_len_norm,1,160,0.0,-160.6345,1.004,And the the the the the the the the the the the the the the the the the the the the the the the the 
+char_trigram,random,20,85.55,0.85,-170.1286,1.9561,"Hown Client:\nMarrews, LAUTONTESBY:\nAh, way, but you wrichosell faine ret, thers,\nThe the ithe hat"
+word_bigram,greedy,1,50,0.0,-85.5781,1.7116,And the the the the the the the the the the the the the the the the the the the the the the the the 
+word_bigram,beam_b5_unnorm,1,50,0.0,-85.5781,1.7116,And the the the the the the the the the the the the the the the the the the the the the the the the 
+word_bigram,beam_b5_len_norm,1,50,0.0,-85.5781,1.7116,And the the the the the the the the the the the the the the the the the the the the the the the the 
+word_bigram,random,20,37.85,0.45,-203.0394,5.0644,Most purepunished:\ncontentTwere come amendedFledkneelsWorthBoysacred successaimschasedChurchtwistra

@@ -1,0 +1,58 @@
+{
+  "seed": 42,
+  "num_trials": 20,
+  "prompt": "ROMEO:\n",
+  "char_model": {
+    "order": 3,
+    "alpha": 0.1,
+    "length": 160,
+    "vocab_size": 68
+  },
+  "word_model": {
+    "order": 2,
+    "alpha": 0.001,
+    "length": 50,
+    "vocab_size": 12897
+  },
+  "counterexample": {
+    "greedy": {
+      "sequence": "aa",
+      "prob": 0.14,
+      "log_prob": -1.9661128563728327
+    },
+    "beam_2": {
+      "sequence": "ba",
+      "prob": 0.17499999999999996,
+      "log_prob": -1.7429693050586232
+    },
+    "beam_3": {
+      "sequence": "ca",
+      "prob": 0.22499999999999995,
+      "log_prob": -1.4916548767777171
+    },
+    "brute_force": {
+      "sequence": "ca",
+      "prob": 0.22499999999999995,
+      "log_prob": -1.4916548767777171
+    },
+    "prob_sum": 0.9999999999999999
+  },
+  "real_val_baselines": {
+    "char_trigram": {
+      "num_passages": 213,
+      "mean_nll": 2.0440793578104746,
+      "std_nll": 0.18328791463547747,
+      "distinct_1": 0.22197769953051644,
+      "distinct_2": 0.6911152449286916,
+      "distinct_3": 0.8966839008735961
+    },
+    "word_bigram": {
+      "num_passages": 267,
+      "mean_nll": 4.142689904297274,
+      "std_nll": 0.667736896133144,
+      "distinct_1": 0.502996254681648,
+      "distinct_2": 0.8965833524421005,
+      "distinct_3": 0.964263420724095
+    }
+  }
+}
