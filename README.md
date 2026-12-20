@@ -48,4 +48,10 @@ Section 1 (tokenization, corpus statistics, mutual information across lags, and 
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py
 ```
 
-Outputs are written to `results/section1/`.
+Section 2 (18-combination n-gram comparison, prior & data-size sweeps, rare tokens, and frozen vs. adaptive Bayesian prediction):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec02_ngrams.py
+```
+
+Outputs are saved under `results/section1/` and `results/section2/`.

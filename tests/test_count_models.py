@@ -1,6 +1,8 @@
 import math
 import unittest
 
+import numpy as np
+
 from probabilistic_lm.count_models import NGramModel
 from probabilistic_lm.tokenization import BOS_ID, UNK_ID, Vocabulary
 
@@ -52,6 +54,8 @@ class CountModelTests(unittest.TestCase):
         self.assertEqual(mle.predict([a]), [2 / 3, 0.0, 1 / 3, 0.0])
         # Unseen context (B,) in MLE backs off to unigram counts: 2 EOS, 3 A out of 5 targets.
         self.assertEqual(mle.predict([b]), [2 / 5, 0.0, 3 / 5, 0.0])
+        self.assertFalse(mle.is_context_seen([b]))
+        self.assertTrue(mle.is_context_seen([a]))
 
         # Unseen context (B,) in MAP and Bayesian returns uniform 1 / V = 1/4.
         for estimator, alpha in [("map", 2.0), ("bayesian", 2.0)]:
@@ -70,3 +74,62 @@ class CountModelTests(unittest.TestCase):
         self.assertEqual(model.predict([c, b]), [0.0, 0.0, 0.5, 0.0, 0.5])
         # Unseen trigram (A, UNK) backs off all the way to unigram (total 7 targets).
         self.assertEqual(model.predict([a, UNK_ID]), [2 / 7, 0.0, 2 / 7, 2 / 7, 1 / 7])
+
+    def test_bayesian_adaptive_vs_frozen_unigram(self):
+        vocab = Vocabulary(["A", "B"])
+        a, b = vocab.encode(["A", "B"])
+        # Training passage [A] -> unigram counts: A=1, EOS=1, total=2, V=4, alpha=1.
+        model = NGramModel(order=1, vocab_size=len(vocab), estimator="bayesian", alpha=1.0).fit([[a]])
+
+        # Scoring [A, A] without EOS:
+        # Frozen: (1+1)/(2+4) * (1+1)/(2+4) = (2/6) * (2/6).
+        # Adaptive: (1+1)/(2+4) * (2+1)/(3+4) = (2/6) * (3/7).
+        frozen = model.bayesian_sequence_log_prob([a, a], adaptive=False, include_eos=False)
+        adaptive = model.bayesian_sequence_log_prob([a, a], adaptive=True, include_eos=False)
+
+        self.assertAlmostEqual(frozen, math.log((2 / 6) * (2 / 6)), places=12)
+        self.assertAlmostEqual(adaptive, math.log((2 / 6) * (3 / 7)), places=12)
+        self.assertGreater(adaptive, frozen)
+
+        # Exchangeability: adaptive unigram probability is invariant to token order.
+        p_aba = model.bayesian_sequence_log_prob([a, b, a], adaptive=True, include_eos=False)
+        p_aab = model.bayesian_sequence_log_prob([a, a, b], adaptive=True, include_eos=False)
+        self.assertAlmostEqual(p_aba, p_aab, places=12)
+
+        # Adaptive scoring must not mutate the fitted model counts.
+        self.assertEqual(model.context_totals[()], 2)
+
+    def test_bayesian_adaptive_updates_active_bigram_context(self):
+        vocab = Vocabulary(["A", "B"])
+        a, b = vocab.encode(["A", "B"])
+        # Training: [A, B] -> (BOS,)->A=1, (A,)->B=1, (B,)->EOS=1. V=4, alpha=1.
+        model = NGramModel(order=2, vocab_size=len(vocab), estimator="bayesian", alpha=1.0).fit([[a, b]])
+
+        # Sequence [A, B, A, B] without EOS visits context (A,) twice with target B:
+        # Step 1 (BOS->A): (1+1)/(1+4) = 2/5
+        # Step 2 (A->B):   (1+1)/(1+4) = 2/5
+        # Step 3 (B->A):   (0+1)/(1+4) = 1/5
+        # Step 4 (A->B):   frozen = 2/5, adaptive = (2+1)/(2+4) = 3/6 = 1/2
+        frozen = model.bayesian_sequence_log_prob([a, b, a, b], adaptive=False, include_eos=False)
+        adaptive = model.bayesian_sequence_log_prob([a, b, a, b], adaptive=True, include_eos=False)
+
+        self.assertAlmostEqual(frozen, math.log((2 / 5) * (2 / 5) * (1 / 5) * (2 / 5)), places=12)
+        self.assertAlmostEqual(adaptive, math.log((2 / 5) * (2 / 5) * (1 / 5) * (3 / 6)), places=12)
+        self.assertEqual(model.context_totals[(a,)], 1)
+
+    def test_mle_and_bayesian_recover_synthetic_distribution(self):
+        # Generate synthetic passages [A, nxt] where nxt is B (70%) or C (30%).
+        # Since A is never at the end of a passage, P(B|A)=0.7 and P(C|A)=0.3 exactly.
+        rng = np.random.default_rng(42)
+        vocab = Vocabulary(["A", "B", "C"])
+        a, b, c = vocab.encode(["A", "B", "C"])
+        true_probs = {a: 0.0, b: 0.7, c: 0.3}
+
+        passages = [[a, int(rng.choice([b, c], p=[0.7, 0.3]))] for _ in range(10000)]
+
+        mle = NGramModel(order=2, vocab_size=len(vocab), estimator="mle").fit(passages)
+        bayes = NGramModel(order=2, vocab_size=len(vocab), estimator="bayesian", alpha=1.0).fit(passages)
+
+        for model in (mle, bayes):
+            for tok, truth in true_probs.items():
+                self.assertAlmostEqual(model.prob(tok, [a]), truth, delta=0.02)

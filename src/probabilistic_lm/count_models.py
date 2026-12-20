@@ -70,6 +70,11 @@ class NGramModel:
                 context = context[1:]
         return context
 
+    def is_context_seen(self, history):
+        """Return True if the full (order - 1)-gram context appeared in training."""
+        context = self._get_context(history)
+        return self.context_totals.get(context, 0) > 0
+
     def prob(self, target_id, history=()):
         """Return P(target_id | history) using the model's estimator."""
         if target_id < EOS_ID or target_id >= EOS_ID + self.num_targets:
@@ -95,3 +100,55 @@ class NGramModel:
     def predict(self, history=()):
         """Return the full probability distribution over EOS, UNK, and source token IDs."""
         return [self.prob(tid, history) for tid in self.target_ids]
+
+    def sequence_log_prob(self, passage, include_eos=True):
+        """Compute total natural log-probability of a passage using fixed training counts."""
+        if not passage:
+            return 0.0
+        context_len = self.order - 1
+        seq = [BOS_ID] * context_len + list(passage)
+        if include_eos:
+            seq.append(EOS_ID)
+
+        total_log_p = 0.0
+        for i in range(context_len, len(seq)):
+            history = seq[i - context_len : i]
+            target = seq[i]
+            log_p = self.log_prob(target, history)
+            if math.isinf(log_p):
+                return -math.inf
+            total_log_p += log_p
+        return total_log_p
+
+    def bayesian_sequence_log_prob(self, passage, adaptive=True, include_eos=True):
+        """Score a passage with Bayesian predictive probabilities (frozen or posterior-updated)."""
+        if self.estimator != "bayesian":
+            raise ValueError("bayesian_sequence_log_prob requires estimator='bayesian'")
+        if not passage:
+            return 0.0
+        if not adaptive:
+            return self.sequence_log_prob(passage, include_eos=include_eos)
+
+        context_len = self.order - 1
+        seq = [BOS_ID] * context_len + list(passage)
+        if include_eos:
+            seq.append(EOS_ID)
+
+        # Keep temporary count updates local so the fitted training model stays unchanged.
+        extra_counts = defaultdict(Counter)
+        extra_totals = Counter()
+        total_log_p = 0.0
+
+        for i in range(context_len, len(seq)):
+            context = tuple(seq[i - context_len : i])
+            target = seq[i]
+
+            count = self.counts[context].get(target, 0) + extra_counts[context][target]
+            total = self.context_totals.get(context, 0) + extra_totals[context]
+            p = (count + self.alpha) / (total + self.num_targets * self.alpha)
+            total_log_p += math.log(p)
+
+            extra_counts[context][target] += 1
+            extra_totals[context] += 1
+
+        return total_log_p

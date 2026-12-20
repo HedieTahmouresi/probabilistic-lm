@@ -1,0 +1,451 @@
+{
+  "default_alpha": 2.0,
+  "combos_18": [
+    {
+      "tokenizer": "character",
+      "order": 1,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 105524,
+      "num_contexts": 1,
+      "mean_nll": 3.33412516730974,
+      "perplexity": 28.053830077780564,
+      "nonzero_mean_nll": 3.33412516730974,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 1,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 1,
+      "mean_nll": 3.334132252055223,
+      "perplexity": 28.05402883273054,
+      "nonzero_mean_nll": 3.334132252055223,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 1,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 1,
+      "mean_nll": 3.334139359468472,
+      "perplexity": 28.05422822501534,
+      "nonzero_mean_nll": 3.334139359468472,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 2,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 105524,
+      "num_contexts": 67,
+      "mean_nll": Infinity,
+      "perplexity": Infinity,
+      "nonzero_mean_nll": 2.4769864933131656,
+      "zero_prob_rate": 0.001402524544179523,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 2,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 66,
+      "mean_nll": 2.486236748547413,
+      "perplexity": 12.015971804797097,
+      "nonzero_mean_nll": 2.486236748547413,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 2,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 66,
+      "mean_nll": 2.4874998907094588,
+      "perplexity": 12.03115927534955,
+      "nonzero_mean_nll": 2.4874998907094588,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "character",
+      "order": 3,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 105524,
+      "num_contexts": 1458,
+      "mean_nll": Infinity,
+      "perplexity": Infinity,
+      "nonzero_mean_nll": 1.9366620839617095,
+      "zero_prob_rate": 0.015569917743830788,
+      "unseen_context_rate": 0.001402524544179523
+    },
+    {
+      "tokenizer": "character",
+      "order": 3,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 1391,
+      "mean_nll": 2.0436384274876347,
+      "perplexity": 7.71864188931549,
+      "nonzero_mean_nll": 2.0436384274876347,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.001402524544179523
+    },
+    {
+      "tokenizer": "character",
+      "order": 3,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 105524,
+      "num_contexts": 1391,
+      "mean_nll": 2.073523108972941,
+      "perplexity": 7.952792373722902,
+      "nonzero_mean_nll": 2.073523108972941,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.001402524544179523
+    },
+    {
+      "tokenizer": "word",
+      "order": 1,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 43946,
+      "num_contexts": 1,
+      "mean_nll": Infinity,
+      "perplexity": Infinity,
+      "nonzero_mean_nll": 4.308143259279992,
+      "zero_prob_rate": 0.03456514813634916,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "word",
+      "order": 1,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 1,
+      "mean_nll": 4.616135296316798,
+      "perplexity": 101.1025447483825,
+      "nonzero_mean_nll": 4.616135296316798,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "word",
+      "order": 1,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 1,
+      "mean_nll": 4.608762588925164,
+      "perplexity": 100.35988633503233,
+      "nonzero_mean_nll": 4.608762588925164,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0
+    },
+    {
+      "tokenizer": "word",
+      "order": 2,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 43946,
+      "num_contexts": 12896,
+      "mean_nll": Infinity,
+      "perplexity": Infinity,
+      "nonzero_mean_nll": 3.1438025293666483,
+      "zero_prob_rate": 0.05930005006143904,
+      "unseen_context_rate": 0.03456514813634916
+    },
+    {
+      "tokenizer": "word",
+      "order": 2,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 12895,
+      "mean_nll": 5.518687964133054,
+      "perplexity": 249.307721838949,
+      "nonzero_mean_nll": 5.518687964133054,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.03456514813634916
+    },
+    {
+      "tokenizer": "word",
+      "order": 2,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 12895,
+      "mean_nll": 5.823624075282413,
+      "perplexity": 338.19548127841273,
+      "nonzero_mean_nll": 5.823624075282413,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.03456514813634916
+    },
+    {
+      "tokenizer": "word",
+      "order": 3,
+      "estimator": "mle",
+      "alpha": null,
+      "num_targets": 43946,
+      "num_contexts": 51553,
+      "mean_nll": Infinity,
+      "perplexity": Infinity,
+      "nonzero_mean_nll": 1.9690082149904347,
+      "zero_prob_rate": 0.18399854366722795,
+      "unseen_context_rate": 0.0938651981977882
+    },
+    {
+      "tokenizer": "word",
+      "order": 3,
+      "estimator": "map",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 38657,
+      "mean_nll": 6.6655070058395856,
+      "perplexity": 784.8612933808031,
+      "nonzero_mean_nll": 6.6655070058395856,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0938651981977882
+    },
+    {
+      "tokenizer": "word",
+      "order": 3,
+      "estimator": "bayesian",
+      "alpha": 2.0,
+      "num_targets": 43946,
+      "num_contexts": 38657,
+      "mean_nll": 7.062511804332213,
+      "perplexity": 1167.3737005983319,
+      "nonzero_mean_nll": 7.062511804332213,
+      "zero_prob_rate": 0.0,
+      "unseen_context_rate": 0.0938651981977882
+    }
+  ],
+  "best_bayesian_alphas": {
+    "character_1gram": {
+      "tokenizer": "character",
+      "order": 1,
+      "alpha": 0.001,
+      "mean_nll": 3.3341251743840625,
+      "perplexity": 28.053830276242405
+    },
+    "character_2gram": {
+      "tokenizer": "character",
+      "order": 2,
+      "alpha": 0.5,
+      "mean_nll": 2.486140691888478,
+      "perplexity": 12.014817646124872
+    },
+    "character_3gram": {
+      "tokenizer": "character",
+      "order": 3,
+      "alpha": 0.1,
+      "mean_nll": 2.027172616790584,
+      "perplexity": 7.592588824059584
+    },
+    "word_1gram": {
+      "tokenizer": "word",
+      "order": 1,
+      "alpha": 2.0,
+      "mean_nll": 4.608762588925164,
+      "perplexity": 100.35988633503233
+    },
+    "word_2gram": {
+      "tokenizer": "word",
+      "order": 2,
+      "alpha": 0.001,
+      "mean_nll": 4.168754204886975,
+      "perplexity": 64.6348801119502
+    },
+    "word_3gram": {
+      "tokenizer": "word",
+      "order": 3,
+      "alpha": 0.001,
+      "mean_nll": 4.587699728280641,
+      "perplexity": 98.26812658937013
+    }
+  },
+  "rare_tokens": [
+    {
+      "estimator": "mle",
+      "bucket": "unseen (0 / UNK)",
+      "count": 1519,
+      "mean_prob": 0.0,
+      "zero_prob_rate": 1.0
+    },
+    {
+      "estimator": "mle",
+      "bucket": "rare (1-5)",
+      "count": 1514,
+      "mean_prob": 3.8065795294399545e-05,
+      "zero_prob_rate": 0.05680317040951123
+    },
+    {
+      "estimator": "mle",
+      "bucket": "medium (6-50)",
+      "count": 3328,
+      "mean_prob": 0.00035846616138691907,
+      "zero_prob_rate": 0.024639423076923076
+    },
+    {
+      "estimator": "mle",
+      "bucket": "frequent (>50)",
+      "count": 37585,
+      "mean_prob": 0.42166989593327925,
+      "zero_prob_rate": 0.0244512438472795
+    },
+    {
+      "estimator": "map",
+      "bucket": "unseen (0 / UNK)",
+      "count": 1519,
+      "mean_prob": 2.3314915571188042e-05,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "map",
+      "bucket": "rare (1-5)",
+      "count": 1514,
+      "mean_prob": 3.102294456782833e-05,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "map",
+      "bucket": "medium (6-50)",
+      "count": 3328,
+      "mean_prob": 0.00021597379075769232,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "map",
+      "bucket": "frequent (>50)",
+      "count": 37585,
+      "mean_prob": 0.060398130605688494,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "bayesian",
+      "bucket": "unseen (0 / UNK)",
+      "count": 1519,
+      "mean_prob": 3.0746147221623246e-05,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "bayesian",
+      "bucket": "rare (1-5)",
+      "count": 1514,
+      "mean_prob": 3.39829338302234e-05,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "bayesian",
+      "bucket": "medium (6-50)",
+      "count": 3328,
+      "mean_prob": 0.00018478981507723998,
+      "zero_prob_rate": 0.0
+    },
+    {
+      "estimator": "bayesian",
+      "bucket": "frequent (>50)",
+      "count": 37585,
+      "mean_prob": 0.037394575007035954,
+      "zero_prob_rate": 0.0
+    }
+  ],
+  "frozen_vs_adaptive_validation": [
+    {
+      "tokenizer": "character",
+      "order": 1,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 0.0009375311290984997,
+      "median_delta_logp_per_passage": -0.00013298210581069725,
+      "delta_nll_per_token": -6.414630559959031e-06,
+      "frac_adaptive_higher": 0.4168975069252078
+    },
+    {
+      "tokenizer": "character",
+      "order": 2,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 0.042348189495499886,
+      "median_delta_logp_per_passage": -0.00020878653615596932,
+      "delta_nll_per_token": -0.000289748235621763,
+      "frac_adaptive_higher": 0.43351800554016623
+    },
+    {
+      "tokenizer": "character",
+      "order": 3,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 0.13477292799460835,
+      "median_delta_logp_per_passage": 0.0,
+      "delta_nll_per_token": -0.0009221224935759374,
+      "frac_adaptive_higher": 0.45706371191135736
+    },
+    {
+      "tokenizer": "word",
+      "order": 1,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 1.9677647642476184,
+      "median_delta_logp_per_passage": 0.0013965970313805087,
+      "delta_nll_per_token": -0.03232890729046513,
+      "frac_adaptive_higher": 0.5692520775623269
+    },
+    {
+      "tokenizer": "word",
+      "order": 2,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 2.1039563604032403,
+      "median_delta_logp_per_passage": 0.00014614461142770097,
+      "delta_nll_per_token": -0.034566433627887395,
+      "frac_adaptive_higher": 0.5166204986149584
+    },
+    {
+      "tokenizer": "word",
+      "order": 3,
+      "alpha": 1.0,
+      "mean_delta_logp_per_passage": 1.0220024269815438,
+      "median_delta_logp_per_passage": 0.0,
+      "delta_nll_per_token": -0.016790737547915043,
+      "frac_adaptive_higher": 0.4792243767313019
+    }
+  ],
+  "frozen_vs_adaptive_examples": [
+    {
+      "case": "char unigram repetitive ('zzzzzzzz')",
+      "frozen_logp": -64.21559078486924,
+      "adaptive_logp": -64.1245608918822,
+      "delta_logp": 0.0910298929870379
+    },
+    {
+      "case": "char unigram diverse ('abcdefgh')",
+      "frozen_logp": -29.65526919713162,
+      "adaptive_logp": -29.65529917477151,
+      "delta_logp": -2.9977639890432783e-05
+    },
+    {
+      "case": "char bigram repetitive ('abababab')",
+      "frozen_logp": -34.71647219739956,
+      "adaptive_logp": -34.70031322225805,
+      "delta_logp": 0.01615897514150788
+    },
+    {
+      "case": "char bigram diverse ('abcdefgh')",
+      "frozen_logp": -50.04764352525104,
+      "adaptive_logp": -50.04764352525104,
+      "delta_logp": 0.0
+    }
+  ]
+}
