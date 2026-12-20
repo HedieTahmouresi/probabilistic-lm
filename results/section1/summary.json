@@ -1,0 +1,186 @@
+{
+  "dataset": "data/raw/tiny-shakespeare.txt",
+  "splits": {
+    "train": {
+      "passages": 5777,
+      "chars": 928183,
+      "share": 0.8321570673681228
+    },
+    "validation": {
+      "passages": 722,
+      "chars": 104802,
+      "share": 0.09395962323627347
+    },
+    "test": {
+      "passages": 723,
+      "chars": 82409,
+      "share": 0.07388330939560371
+    }
+  },
+  "tokenizers": {
+    "character": {
+      "total_tokens": 928183,
+      "vocab_size": 65,
+      "mean_length": 160.66868616929202,
+      "var_length": 48997.75936737547,
+      "entropy_bits": 4.7744451584309004,
+      "top_two_tokens": [
+        " ",
+        "e"
+      ],
+      "top_two_counts": [
+        141628,
+        79233
+      ],
+      "lags": [
+        {
+          "tokenizer": "character",
+          "lag": 1,
+          "num_pairs": 922406,
+          "cond_entropy_bits": 3.522085908244004,
+          "mi_bits": 1.2266143948404025,
+          "joint_xy": 0.002058746365483312,
+          "cond_y_given_x": 0.013408365577428192,
+          "indicator_cov": -0.011130226771991842
+        },
+        {
+          "tokenizer": "character",
+          "lag": 2,
+          "num_pairs": 916629,
+          "cond_entropy_bits": 4.123418046485458,
+          "mi_bits": 0.6092124728660373,
+          "joint_xy": 0.019941546689009403,
+          "cond_y_given_x": 0.12906346202728275,
+          "indicator_cov": 0.006623393752547847
+        },
+        {
+          "tokenizer": "character",
+          "lag": 3,
+          "num_pairs": 910852,
+          "cond_entropy_bits": 4.388803167695156,
+          "mi_bits": 0.324511054753074,
+          "joint_xy": 0.016765621637763326,
+          "cond_y_given_x": 0.10782472392464768,
+          "indicator_cov": 0.003287042013157557
+        },
+        {
+          "tokenizer": "character",
+          "lag": 4,
+          "num_pairs": 905075,
+          "cond_entropy_bits": 4.487840328412213,
+          "mi_bits": 0.20598864879065773,
+          "joint_xy": 0.01725934314835787,
+          "cond_y_given_x": 0.11029598666930268,
+          "indicator_cov": 0.0036091869962010786
+        },
+        {
+          "tokenizer": "character",
+          "lag": 5,
+          "num_pairs": 899298,
+          "cond_entropy_bits": 4.530338964332908,
+          "mi_bits": 0.14885127469178042,
+          "joint_xy": 0.014509094871777765,
+          "cond_y_given_x": 0.09215860773262138,
+          "indicator_cov": 0.0007121758499269888
+        },
+        {
+          "tokenizer": "character",
+          "lag": 10,
+          "num_pairs": 870460,
+          "cond_entropy_bits": 4.549056395504243,
+          "mi_bits": 0.04120405982255063,
+          "joint_xy": 0.013715736507134159,
+          "cond_y_given_x": 0.08729381141787552,
+          "indicator_cov": -0.00040725836996275896
+        }
+      ]
+    },
+    "word": {
+      "total_tokens": 378977,
+      "vocab_size": 12894,
+      "mean_length": 65.60100398130517,
+      "var_length": 8128.382778981636,
+      "entropy_bits": 6.531861645837503,
+      "top_two_tokens": [
+        " ",
+        "\n"
+      ],
+      "top_two_counts": [
+        141597,
+        21234
+      ],
+      "lags": [
+        {
+          "tokenizer": "word",
+          "lag": 1,
+          "num_pairs": 373200,
+          "cond_entropy_bits": 4.749478937789682,
+          "mi_bits": 1.6759227274287318,
+          "joint_xy": 0.0,
+          "cond_y_given_x": 0.0,
+          "indicator_cov": -0.021587512148344208
+        },
+        {
+          "tokenizer": "word",
+          "lag": 2,
+          "num_pairs": 367423,
+          "cond_entropy_bits": 3.6765120235559774,
+          "mi_bits": 2.7791483334778664,
+          "joint_xy": 0.01516508220770066,
+          "cond_y_given_x": 0.039351116195964604,
+          "indicator_cov": -0.007106608530702675
+        },
+        {
+          "tokenizer": "word",
+          "lag": 3,
+          "num_pairs": 361646,
+          "cond_entropy_bits": 5.103207683185336,
+          "mi_bits": 1.3414313429972207,
+          "joint_xy": 0.03146723591578505,
+          "cond_y_given_x": 0.08038823703933938,
+          "indicator_cov": 0.012711640102100949
+        },
+        {
+          "tokenizer": "word",
+          "lag": 4,
+          "num_pairs": 355944,
+          "cond_entropy_bits": 4.495440903298324,
+          "mi_bits": 1.8983423626930955,
+          "joint_xy": 0.014752320589755692,
+          "cond_y_given_x": 0.03856124194957884,
+          "indicator_cov": -0.0038718135715875464
+        },
+        {
+          "tokenizer": "word",
+          "lag": 5,
+          "num_pairs": 350242,
+          "cond_entropy_bits": 5.231761046877243,
+          "mi_bits": 1.1985540911014325,
+          "joint_xy": 0.029216941429069044,
+          "cond_y_given_x": 0.07520836089429819,
+          "indicator_cov": 0.01124163773234994
+        },
+        {
+          "tokenizer": "word",
+          "lag": 10,
+          "num_pairs": 322195,
+          "cond_entropy_bits": 5.2487749023377015,
+          "mi_bits": 1.1692539234516628,
+          "joint_xy": 0.014171542078554913,
+          "cond_y_given_x": 0.03743635573556782,
+          "indicator_cov": -0.0038304350942148634
+        }
+      ]
+    }
+  },
+  "zipf": {
+    "num_lexical_types": 12876,
+    "fit_rank_range": [
+      10,
+      1000
+    ],
+    "slope": -1.0380252860349548,
+    "intercept": 4.465033403556031,
+    "r_squared": 0.9944746190487136
+  }
+}

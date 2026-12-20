@@ -1,18 +1,27 @@
-# Probabilistic language models
+# Probabilistic Language Model from Scratch
 
-## Local setup
+This repository contains a from-scratch Python and NumPy implementation of probabilistic language models, built across eight sections: tokenization and corpus statistics, statistical n-gram models, a trainable Softmax bigram, decoding methods, evaluation metrics, Monte Carlo estimation, ensembling under distribution shift, and statistical validation.
 
-Use Python 3.12. From the repository root, create the environment and run the offline smoke test.
+## Setup
+
+Create a Python 3.12 virtual environment, install dependencies, and run the tests from the repository root:
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The smoke fixture checks UTF-8 input, float64 frequency arithmetic and headless PNG rendering.
+## Datasets
 
-## Corpus acquisition
+We use two English text corpora stored under `data/raw/`:
+
+| Dataset | Role | Size | Source |
+| --- | --- | ---: | --- |
+| Tiny Shakespeare | Main train / validation / test corpus | 1,115,394 bytes (40,000 lines) | `karpathy/char-rnn` commit `370cbcd448eb7daf32f21a6be560b70e0b33c4e3` |
+| *Pride and Prejudice* | Non-dramatic distribution-shift corpus (Section 7) | 738,046 bytes (14,537 lines) | Project Gutenberg ebook #1342 (UTF-8) |
+
+To re-download both raw files and check their SHA-256 hashes:
 
 ```sh
 mkdir -p data/raw
@@ -21,24 +30,22 @@ curl -fSL 'https://www.gutenberg.org/files/1342/1342-0.txt' -o data/raw/pride-an
 sha256sum -c data/SHA256SUMS
 ```
 
-Both sources were acquired on December 9, 2026. They decode as strict UTF-8 without a BOM, use LF newlines, and are retained byte-for-byte under `data/raw/`.
+When loading *Pride and Prejudice*, `load_gutenberg_text` removes the `*** START OF ... ***` header and `*** END OF ... ***` footer so only the book text is evaluated.
 
-| Source | Raw bytes | LF count | Version |
-| --- | ---: | ---: | --- |
-| Tiny Shakespeare | 1,115,394 | 40,000 | karpathy/char-rnn commit `370cbcd448eb7daf32f21a6be560b70e0b33c4e3` |
-| *Pride and Prejudice* | 738,046 | 14,537 | Project Gutenberg ebook #1342, UTF-8 transcription of the 1894 George Allen edition |
+## Project Layout
 
-The Gutenberg input span is the half-open byte interval `[50, 737998)`, from the byte after the opening archive marker's LF through the byte before the closing marker. It retains the edition's front matter and illustration captions. Its SHA-256 is `0ab24fe06fdc27186e8d424a24bf8f9e3f8a6132a1bc4c4b8c36e35379ddc9a6`. Treat a checksum mismatch as a source version change.
+- `src/probabilistic_lm/` — core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, ...).
+- `tests/` — small hand-checked unit tests for each module.
+- `experiments/` — one runnable script per section (`sec01_tokenization.py`, ...).
+- `results/` — saved tables, JSON summaries, and plots (`results/section1/`, ...).
+- `report.md` — experiment write-ups, figures, and analysis.
 
-## Section 1 training analysis
+## Running Experiments
 
-From the repository root, run the primary experiment and the lag-4 check with the same recipe.
-
-See the [Section 1 report](report.md#1-tokenization-and-descriptive-statistics) for methods, results, figures, and limitations.
+Section 1 (tokenization, corpus statistics, mutual information across lags, and Zipf's law):
 
 ```sh
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/tokenization_study.py
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/tokenization_study.py --extra-lag 4
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py
 ```
 
-Each command prints a fresh directory under `results/`. Its `summary.json` records the resolved configuration, corpus and vocabulary fingerprints, per-lag statistics, and artifact checksums. Read `lag_pairs.csv.gz` with a gzip-aware CSV reader to preserve whitespace tokens.
+Outputs are written to `results/section1/`.

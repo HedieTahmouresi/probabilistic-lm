@@ -1,87 +1,97 @@
-"""Sparse count language models and categorical predictions."""
+"""Sparse unigram, bigram, and trigram language models (MLE, MAP, Bayesian)."""
 
-import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+import math
 
-from probabilistic_lm.tokenization import BOS, EOS, FIRST_SOURCE_ID, UNK, Vocabulary, model_sequence
+from probabilistic_lm.tokenization import BOS_ID, EOS_ID, add_boundaries
 
 
-class CountModel:
-    """Fit sparse unigram, bigram or trigram rows on encoded passages and EOS targets."""
+class NGramModel:
+    """Sparse n-gram model supporting MLE, MAP, and Bayesian predictive estimation."""
 
-    def __init__(self, passages: Iterable[Sequence[int]], vocabulary: Vocabulary,
-                 estimator: str, *, order: int, alpha: float | None = None):
+    def __init__(self, order, vocab_size, estimator="mle", alpha=None):
         if order not in (1, 2, 3):
-            raise ValueError("model order must be 1, 2 or 3")
-        if estimator == "mle" and alpha is None:
-            pseudocount = 0.0
-        elif (estimator == "map" and alpha is not None
-              and math.isfinite(alpha) and alpha >= 1):
-            pseudocount = alpha - 1
-        elif (estimator == "bayesian" and alpha is not None
-              and math.isfinite(alpha) and alpha > 0):
-            pseudocount = alpha
+            raise ValueError("order must be 1, 2, or 3")
+        if estimator == "mle":
+            self.pseudocount = 0.0
+        elif estimator == "map" and alpha is not None and alpha >= 1.0:
+            self.pseudocount = alpha - 1.0
+        elif estimator == "bayesian" and alpha is not None and alpha > 0.0:
+            self.pseudocount = alpha
         else:
-            raise ValueError("use MLE without alpha, MAP with alpha >= 1, "
-                             "or Bayesian prediction with alpha > 0 (finite alpha)")
+            raise ValueError("Use mle (no alpha), map (alpha >= 1), or bayesian (alpha > 0)")
 
-        stop_id = FIRST_SOURCE_ID + len(vocabulary.source_tokens)
-        self.target_ids = range(EOS, stop_id)
-        self._context_length = order - 1
-        self._estimator = estimator
-        counts: dict[tuple[int, ...], Counter[int]] = defaultdict(Counter)
-        for passage in passages:
-            if any(not UNK <= token_id < stop_id for token_id in passage):
-                raise ValueError("passages must contain source IDs or UNK")
-            sequence = model_sequence(passage, order)
-            for position in range(self._context_length, len(sequence)):
-                context = tuple(sequence[position - self._context_length:position])
-                target = sequence[position]
-                counts[context][target] += 1
-                if estimator == "mle":
-                    # Each suffix retains the BOS padding of its own order.
-                    for offset in range(1, len(context) + 1):
-                        counts[context[offset:]][target] += 1
-        if not counts:
-            raise ValueError("fitting requires at least one prediction target")
+        self.order = order
+        self.estimator = estimator
+        self.alpha = alpha
+        # BOS_ID (0) only appears in contexts, never as a predicted target.
+        self.target_ids = list(range(EOS_ID, vocab_size))
+        self.num_targets = len(self.target_ids)
 
-        self._pseudocount = pseudocount
-        # Scale the row weights so a large finite alpha cannot overflow the total.
-        self._scale = max(1.0, pseudocount)
-        prior_mass = len(self.target_ids) * (pseudocount / self._scale)
-        self._rows = {context: (row, row.total() / self._scale + prior_mass)
-                      for context, row in counts.items()}
+        self.counts = defaultdict(Counter)
+        self.context_totals = Counter()
 
-    def _row(self, history: Sequence[int]) -> tuple[Counter[int], float] | None:
-        start = max(0, len(history) - self._context_length)
-        suffix = tuple(history[start:])
-        context = (BOS,) * (self._context_length - len(suffix)) + suffix
-        row = self._rows.get(context)
-        if self._estimator == "mle":
-            while row is None:
+    def fit(self, encoded_passages):
+        """Count (context, next_token) occurrences sparsely over training passages."""
+        context_len = self.order - 1
+        for passage in encoded_passages:
+            seq = add_boundaries(passage, self.order)
+            for i in range(context_len, len(seq)):
+                context = tuple(seq[i - context_len : i])
+                target = seq[i]
+                self.counts[context][target] += 1
+                self.context_totals[context] += 1
+
+                # For MLE, also keep shorter suffix counts so unseen contexts can back off.
+                if self.estimator == "mle":
+                    for k in range(1, len(context) + 1):
+                        short_ctx = context[k:]
+                        self.counts[short_ctx][target] += 1
+                        self.context_totals[short_ctx] += 1
+
+        if not self.context_totals:
+            raise ValueError("Training data must contain at least one non-empty passage")
+        return self
+
+    def _get_context(self, history):
+        """Extract the fixed-length context tuple (BOS-padded on the left if short)."""
+        context_len = self.order - 1
+        if context_len == 0:
+            return ()
+        recent = tuple(history[-context_len:])
+        pad_len = context_len - len(recent)
+        return (BOS_ID,) * pad_len + recent
+
+    def _lookup_context(self, history):
+        """Find the active context; MLE backs off to the longest seen suffix."""
+        context = self._get_context(history)
+        if self.estimator == "mle":
+            while context not in self.context_totals and len(context) > 0:
                 context = context[1:]
-                row = self._rows.get(context)
-        return row
+        return context
 
-    def predict(self, history: Sequence[int] = ()) -> tuple[float, ...]:
-        """Return the ordered EOS, UNK and source probabilities after a history."""
-        row = self._row(history)
-        if row is None:
-            return (1 / len(self.target_ids),) * len(self.target_ids)
-        counts, normalizer = row
-        return tuple((counts[token_id] + self._pseudocount)
-                     / self._scale / normalizer for token_id in self.target_ids)
+    def prob(self, target_id, history=()):
+        """Return P(target_id | history) using the model's estimator."""
+        if target_id < EOS_ID or target_id >= EOS_ID + self.num_targets:
+            raise ValueError(f"Invalid target token ID: {target_id}")
 
-    def log_probability(self, target_id: int, history: Sequence[int] = ()) -> float:
-        """Return a target's natural log probability, with -inf for a true zero."""
-        if target_id not in self.target_ids:
-            raise ValueError("target ID is outside the prediction support")
-        row = self._row(history)
-        if row is None:
-            return -math.log(len(self.target_ids))
-        counts, normalizer = row
-        weight = counts[target_id] + self._pseudocount
-        if weight == 0:
+        context = self._lookup_context(history)
+        total = self.context_totals.get(context, 0)
+
+        # Unseen context rule: Bayesian and MAP fall back to the uniform Dirichlet prior (1 / V).
+        if total == 0:
+            return 1.0 / self.num_targets
+
+        count = self.counts[context].get(target_id, 0)
+        return (count + self.pseudocount) / (total + self.num_targets * self.pseudocount)
+
+    def log_prob(self, target_id, history=()):
+        """Return natural log P(target_id | history), or -inf if probability is zero."""
+        p = self.prob(target_id, history)
+        if p == 0.0:
             return -math.inf
-        return math.log(weight) - math.log(self._scale) - math.log(normalizer)
+        return math.log(p)
+
+    def predict(self, history=()):
+        """Return the full probability distribution over EOS, UNK, and source token IDs."""
+        return [self.prob(tid, history) for tid in self.target_ids]

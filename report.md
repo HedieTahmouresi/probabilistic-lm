@@ -1,61 +1,86 @@
-# Probabilistic language models from scratch
+# Probabilistic Language Model from Scratch: Report
 
-## 1. Tokenization and descriptive statistics
+## 1. Tokenization and Statistical Analysis
 
-### Corpus and units
+### Data Split and Tokenization Conventions
 
-We used the pinned UTF-8 Tiny Shakespeare corpus identified in the [data documentation](README.md#corpus-acquisition). The raw byte split targeted 80/10/10 and snapped each cut to the nearest blank-line boundary, breaking ties toward the earlier boundary. The training range was `[0, 892487)` and contained 5,534 passages. The same passages were used for both tokenizers. Each blank-line separator belongs to the preceding passage. The descriptive study used training data only.
+We split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages at blank lines (`\n\n`), keeping each blank-line separator attached to the end of its passage so concatenating all passages recovers the original file byte-for-byte. We then split the 7,222 passages sequentially into 80% train, 10% validation, and 10% test before fitting any vocabulary:
 
-The character tokenizer emits one Unicode code point at a time. The word tokenizer groups runs of letters with straight or curly apostrophes between adjacent letters, runs of decimal digits, and runs of whitespace. Other code points are individual tokens. Both preserve case, line endings, and the original normalization form. Joining their source tokens reproduces the input bytes.
+| Split | Passages | Characters | Share of corpus |
+| --- | ---: | ---: | ---: |
+| Train | 5,777 | 928,183 | 83.2% |
+| Validation | 722 | 104,802 | 9.4% |
+| Test | 723 | 82,409 | 7.4% |
 
-Each tokenizer has its own training-only vocabulary. Source-token IDs start at 3 and follow descending training frequency, with ties broken by Unicode order. IDs 0, 1, and 2 represent BOS, EOS, and UNK. The model uses BOS for start context and predicts EOS at the end of each nonempty passage. Unseen source tokens map to UNK, so any span containing that ID fails lossless reconstruction. The descriptive tables include source whitespace and punctuation and exclude model markers.
+All Section 1 statistics and vocabularies are computed on the **training split only**.
 
-### Marginal frequencies and passage lengths
+We built two lossless tokenizers from scratch:
+- **Character tokenizer:** splits text into individual Unicode characters (`list(text)`).
+- **Word tokenizer:** uses the pattern `[A-Za-z]+(?:['’][A-Za-z]+)*|\d+|\s+|.` to group English words (including internal apostrophes like `know't` and `we'll`), digit runs, whitespace runs, and individual punctuation characters.
 
-Token probabilities divide occurrence counts by the total number of source tokens for that tokenizer. Entropy is measured in bits. Each passage contributes one length to the mean and population variance.
+Because both tokenizers keep whitespace, case, and punctuation, joining their tokens reproduces the exact input string. Each vocabulary reserves three special IDs: `0 = <BOS>` (sequence start context), `1 = <EOS>` (end of passage), and `2 = <UNK>` (any token not seen in training). Training tokens start at ID `3` in descending frequency order. Any sequence containing `<UNK>` is no longer lossless, which matters later when comparing Bits per Byte in Section 5.
 
-| Tokenizer | Source tokens | Source types | Mean length (tokens) | Length variance (tokens²) | Token entropy (bits) |
-|---|---:|---:|---:|---:|---:|
-| Character | 892,487 | 65 | 161.27 | 49,680.39 | 4.7744 |
-| Word | 364,467 | 12,614 | 65.86 | 8,250.00 | 6.5314 |
+---
 
-Space was the most frequent source token for both tokenizers. It occurred 136,210 times in the character representation (15.26%) and 136,179 times as a standalone space token in the word representation (37.36%). The complete [token frequencies and marginals](results/s1-training-7gxyaexv/tokens.csv) and [passage lengths](results/s1-training-7gxyaexv/passage_lengths.csv) support the table.
+### Marginal Statistics and Passage Lengths
 
-![Empirical cumulative distribution of passage lengths for the two tokenizers](results/s1-training-7gxyaexv/lengths.png)
+| Tokenizer | Training tokens | Vocabulary size (source types) | Mean length (tokens) | Length variance (tokens²) | Token entropy $H(X)$ (bits) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Character | 928,183 | 65 | 160.67 | 48,997.76 | 4.7744 |
+| Word | 378,977 | 12,894 | 65.60 | 8,128.38 | 6.5319 |
 
-*Figure 1. Each curve gives the fraction of training passages at or below the indicated token length. The horizontal axis is logarithmic.*
+Space (`" "`) is the most common token in both views: 141,628 times (15.26%) at the character level and 141,597 times (37.36%) as a standalone token at the word level. Passage lengths vary widely because Shakespeare alternates between short one-line replies and long monologues.
 
-### Within-passage dependence
+![Training passage length ECDF](results/section1/passage_lengths.png)
 
-A passage of length $L$ contributes $\max(L-k,0)$ ordered pairs at lag $k$. We divide joint counts by all eligible pairs at that lag and conditional counts by the number of pairs with the specified left token. An observed conditioning token with a missing outcome gives probability zero. A missing conditioning token leaves the conditional probability undefined. For example, at character lag 1, there were 1,831 space-to-`e` pairs. Their joint probability was 0.002064 and their conditional probability given space on the left was 0.013442.
+---
 
-The left and right marginals come from the same eligible pairs. We calculated conditional entropy $H(Y\mid X)$, mutual information $I(X;Y)=H(Y)-H(Y\mid X)$, and the population covariance of two token indicators over those pairs. The indicator is a space on the left for both tokenizers, with `e` on the right for the character tokenizer and a single LF on the right for the word tokenizer. These are the two most frequent source tokens in each representation, in frequency order.
+### Within-Passage Dependence Across Lags
 
-| Lag | Character pairs | Character conditional entropy (bits) | Character MI (bits) | Character covariance | Word pairs | Word conditional entropy (bits) | Word MI (bits) | Word covariance |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 886,953 | 3.5192 | 1.2294 | −0.011134 | 358,933 | 4.7433 | 1.6824 | −0.021596 |
-| 2 | 881,419 | 4.1230 | 0.6097 | 0.006607 | 353,399 | 3.6654 | 2.7904 | −0.007445 |
-| 3 | 875,885 | 4.3885 | 0.3252 | 0.003393 | 347,865 | 5.0977 | 1.3472 | 0.013066 |
-| 4¹ | 870,351 | 4.4882 | 0.2061 | 0.003589 | 342,403 | 4.4839 | 1.9108 | −0.004136 |
-| 5 | 864,817 | 4.5308 | 0.1487 | 0.000699 | 336,941 | 5.2231 | 1.2075 | 0.011568 |
-| 10 | 837,194 | 4.5500 | 0.0414 | −0.000384 | 310,078 | 5.2382 | 1.1798 | −0.003990 |
+For each lag $k \in \{1, 2, 3, 4, 5, 10\}$, we collect all ordered pairs $(x_i, x_{i+k})$ inside each training passage and compute the empirical joint distribution $P(X, Y)$, conditional entropy $H(Y \mid X)$, mutual information $I(X; Y) = H(Y) - H(Y \mid X)$, and the indicator covariance $\text{Cov}(\mathbf{1}[X=x], \mathbf{1}[Y=y]) = P(x, y) - P(x)P(y)$ for each tokenizer's top two tokens: `(" ", "e")` for characters and `(" ", "\n")` for words.
 
-¹ Lag 4 was added in the separate [rerun](results/s1-training-gto_jmly/summary.json). The [primary manifest](results/s1-training-7gxyaexv/summary.json) contains both lag marginals' entropies, and the [compressed pair table](results/s1-training-7gxyaexv/lag_pairs.csv.gz) contains each observed pair count, joint probability, and conditional probability.
+| Lag $k$ | Char pairs | Char $H(Y\mid X)$ | Char $I(X;Y)$ | Char Cov(`" "`, `"e"`) | Word pairs | Word $H(Y\mid X)$ | Word $I(X;Y)$ | Word Cov(`" "`, `"\n"`) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 922,406 | 3.5221 | 1.2266 | −0.011130 | 373,200 | 4.7495 | 1.6759 | −0.021588 |
+| 2 | 916,629 | 4.1234 | 0.6092 | +0.006623 | 367,423 | 3.6765 | 2.7791 | −0.007107 |
+| 3 | 910,852 | 4.3888 | 0.3245 | +0.003287 | 361,646 | 5.1032 | 1.3414 | +0.012712 |
+| 4 | 905,075 | 4.4878 | 0.2060 | +0.003609 | 355,944 | 4.4954 | 1.8983 | −0.003872 |
+| 5 | 899,298 | 4.5303 | 0.1489 | +0.000712 | 350,242 | 5.2318 | 1.1986 | +0.011242 |
+| 10 | 870,460 | 4.5491 | 0.0412 | −0.000407 | 322,195 | 5.2488 | 1.1693 | −0.003830 |
 
-![Mutual information and eligible pair counts by lag](results/s1-training-7gxyaexv/lag_mi.png)
+For example, at character lag 1, the joint probability $P(\text{" "}, \text{"e"})$ is `0.002059` and the conditional probability $P(\text{"e"} \mid \text{" "})$ is `0.013408`. That is much lower than the overall frequency of `"e"` (`8.54%`), which produces the negative covariance `−0.011130` because English words rarely start with `"e"` compared to how often `"e"` appears inside or at the end of words. At word lag 1, `" "` and `"\n"` are never adjacent because `\s+` merges consecutive whitespace into one token, so $P(\text{" "}, \text{"\n"}) = 0$ and the covariance is negative (`−0.021588`).
 
-*Figure 2. The upper panel shows empirical mutual information in bits. The lower panel shows the eligible pair counts for the same lags on a log scale. Lags are measured in each tokenizer's positions.*
+![Mutual information and conditional entropy across lags](results/section1/lag_mi.png)
 
-Lag-1 mutual information exceeded lag 10 for both tokenizers, as predicted. Character MI declined across the primary grid. Word-token MI peaked at lag 2, where the tokenizer can represent a pattern such as `word → space → word` as a lexical-to-lexical pair. The lag-2 table contained 125,874 lexical-to-lexical pairs, contributing 1.9781 bits when their individual MI terms were summed. At lag 1 that category had no observed pairs. The changed mix of pair types helps explain the peak. The estimates also reflect sample sparsity, especially across a word vocabulary of 12,614 source types. A lag has a different typical span in each representation, and empirical MI alone cannot establish that one tokenizer captures stronger linguistic dependence. The larger word vocabulary and smaller pair sample motivate measuring sparsity and smoothing sensitivity when comparing n-gram orders.
+- **Hypothesis:** Nearby tokens should share much more information than distant tokens, so mutual information $I(X; Y)$ should drop as lag $k$ increases and conditional entropy $H(Y \mid X)$ should approach the marginal entropy $H(Y)$.
+- **Theoretical expectation:** In a short-memory text process, dependence fades with distance: $I(X_t; X_{t+k}) \to 0$ and $H(X_{t+k} \mid X_t) \to H(X)$ as $k$ grows.
+- **Empirical result:** Character MI follows this decay smoothly, dropping from `1.2266` bits at lag 1 to `0.0412` bits at lag 10. Word MI does not decay monotonically: it peaks at lag 2 (`2.7791` bits) and bumps up again at lag 4 (`1.8983` bits), and even at lag 10 remains at `1.1693` bits.
+- **Why they differ:** Two effects drive the word-level pattern. First, because our lossless word tokenizer emits whitespace as its own token, text alternates `word -> " " -> word -> " " -> word`, so lag 2 pairs real words with real words while lag 1 pairs words with spaces or punctuation. Second, the word vocabulary has 12,894 types over ~350k pairs; empirical MI has a well-known upward finite-sample bias when the joint table is huge and sparse, which keeps lag-10 word MI well above zero.
+- **NLP takeaway:** How you tokenize changes which statistical dependencies appear at each step. With whitespace kept as separate tokens, a word bigram (`order=2`) often only sees a space right before a word, so a trigram (`order=3`) is needed to condition one word directly on the previous word. High vocabulary sparsity also explains why raw MLE word models will suffer heavily from zero probabilities in Section 2.
 
-### Lexical rank and frequency
+---
 
-For Zipf analysis we ranked only letter-based word tokens, preserving case. We fitted an ordinary least-squares line to log₁₀ frequency against log₁₀ rank over the planned ranks 10–1,000 with at least five occurrences. All 991 ranks in that window qualified. The slope was **−1.0387**, with **R² = 0.9941** on the log scale. The fitted slope is close to the Zipf reference of −1 over this window. The head and the low-frequency steps in the tail remain visible in the full plot. The fit is a descriptive diagnostic for the selected ranks. [Lexical rank table](results/s1-training-7gxyaexv/lexical_ranks.csv)
+### Zipf's Law
 
-![Log–log lexical rank and frequency plot with a fitted line over ranks 10–1,000](results/s1-training-7gxyaexv/zipf.png)
+Ranking the 12,876 letter-based word types in the training split by frequency and fitting an ordinary least-squares line to $\log_{10}(\text{frequency})$ vs. $\log_{10}(\text{rank})$ over ranks 10–1,000 gives a slope of **−1.0380** with **$R^2 = 0.9945$**.
 
-*Figure 3. Points show original-case lexical ranks and counts. The line covers only the fitted rank window.*
+![Zipf's law log-log rank-frequency plot](results/section1/zipf.png)
 
-### Reproduction
+- **Hypothesis:** Word frequencies in Shakespeare's plays should follow an inverse power law with rank.
+- **Theoretical expectation:** Zipf's law predicts $f(r) \propto r^{-s}$ with $s \approx 1$, which appears as a straight line with slope around `−1` on a log–log plot.
+- **Empirical result:** Across ranks 10–1,000 the relationship is nearly linear with slope `−1.0380` and $R^2 = 0.9945$. The very top ranks bend slightly below the extrapolated line, and the tail forms flat steps at counts 1, 2, and 3.
+- **Why they differ:** Zipf's law is an empirical approximation rather than an exact distribution. In a finite corpus of ~379k tokens, discrete low counts create plateaus in the tail, and a handful of function words and character names dominate the head differently from a pure power law.
+- **NLP takeaway:** The heavy tail means thousands of words appear only once or twice in training, while many valid English words never appear at all. Any language model needs a way to handle rare and unseen tokens, whether through smoothing, Dirichlet priors, vocabulary caps, or subword and character representations.
 
-The [reproduction commands](README.md#section-1-training-analysis) use a single [recipe](experiments/tokenization-study.json). The two verification runs matched the [original primary run](results/s1-training-_0vmeqe2/summary.json) and [original lag-4 run](results/s1-training-qxdpsz0v/summary.json) in descriptive results, table contents, and PNG bytes. The added-lag run also reproduced the primary run's shared lag results. Ten offline tests passed, including an integration fixture that checks training-only tokenization, eligible-pair totals, normalized joint probabilities, and figure generation.
+---
+
+### Reproducing Section 1
+
+Run the script and tests from `my-language-model/`:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py
+```
+
+Raw outputs are saved in `results/section1/summary.json`, `results/section1/lag_stats.csv`, and the three PNG figures above.

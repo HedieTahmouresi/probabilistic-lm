@@ -1,20 +1,35 @@
+import tempfile
+from pathlib import Path
 import unittest
 
-from probabilistic_lm.data import split_passages
+from probabilistic_lm.data import load_gutenberg_text, split_passages, split_train_val_test
 
 
-class SplitPassagesTest(unittest.TestCase):
-    def test_exact_ties_and_separator_ownership(self):
-        raw = b"A\n\nB\n\n\nC\n\nD12345678\n"
-        splits = split_passages(raw, (25, 45))
-        self.assertEqual(splits, {
-            "train": [(0, 3)],
-            "validation": [(3, 7), (7, 10)],
-            "test": [(10, 20)],
-        })
-        self.assertEqual(b"".join(raw[a:b] for spans in splits.values()
-                                  for a, b in spans), raw)
+class DataSplitTests(unittest.TestCase):
+    def test_split_passages_is_lossless(self):
+        text = "First line.\n\nSecond passage.\n\n\nThird passage.\n"
+        passages = split_passages(text)
+        self.assertEqual(passages, ["First line.\n\n", "Second passage.\n\n\n", "Third passage.\n"])
+        self.assertEqual("".join(passages), text)
 
-    def test_no_interior_cut_at_end_of_file(self):
-        with self.assertRaises(ValueError):
-            split_passages(b"A\n\nB\n\n", (40, 80))
+    def test_train_val_test_split_is_sequential_and_complete(self):
+        passages = [f"p{i}\n\n" for i in range(10)]
+        splits = split_train_val_test(passages, train_ratio=0.8, val_ratio=0.1)
+        self.assertEqual(len(splits["train"]), 8)
+        self.assertEqual(len(splits["validation"]), 1)
+        self.assertEqual(len(splits["test"]), 1)
+        self.assertEqual(splits["train"] + splits["validation"] + splits["test"], passages)
+
+    def test_load_gutenberg_strips_header_and_footer(self):
+        sample = (
+            "Header junk\n"
+            "*** START OF THE PROJECT GUTENBERG EBOOK 1342 ***\n"
+            "Chapter 1\n\nIt is a truth universally acknowledged.\n"
+            "*** END OF THE PROJECT GUTENBERG EBOOK 1342 ***\n"
+            "Footer license\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "book.txt"
+            path.write_text(sample, encoding="utf-8")
+            body = load_gutenberg_text(path)
+        self.assertEqual(body, "Chapter 1\n\nIt is a truth universally acknowledged.\n")

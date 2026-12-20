@@ -1,92 +1,72 @@
 import math
 import unittest
 
-from probabilistic_lm.count_models import CountModel
-from probabilistic_lm.tokenization import BOS, UNK, Vocabulary
+from probabilistic_lm.count_models import NGramModel
+from probabilistic_lm.tokenization import BOS_ID, UNK_ID, Vocabulary
 
 
-class UnigramTests(unittest.TestCase):
-    def test_ordered_predictions_for_a_tiny_passage(self):
-        vocabulary = Vocabulary(["A", "B"])
-        passages = [vocabulary.encode(["A", "A"]), []]
-        # In ID order (EOS, UNK, A, B), the target counts are (1, 0, 2, 0).
-        cases = (
-            ("mle", None, (1 / 3, 0, 2 / 3, 0)),
-            ("map", 1, (1 / 3, 0, 2 / 3, 0)),
-            ("map", 2, (2 / 7, 1 / 7, 3 / 7, 1 / 7)),
-            ("bayesian", 1, (2 / 7, 1 / 7, 3 / 7, 1 / 7)),
-            ("bayesian", 2, (3 / 11, 2 / 11, 4 / 11, 2 / 11)),
-        )
+class CountModelTests(unittest.TestCase):
+    def test_unigram_mle_map_and_bayesian_by_hand(self):
+        vocab = Vocabulary(["A", "B"])
+        passages = [vocab.encode(["A", "A"])]
+        # Target IDs are [EOS, UNK, A, B] (V = 4). Counts are (1, 0, 2, 0), total = 3.
+        cases = [
+            ("mle", None, [1 / 3, 0.0, 2 / 3, 0.0]),
+            ("map", 1.0, [1 / 3, 0.0, 2 / 3, 0.0]),
+            ("map", 2.0, [2 / 7, 1 / 7, 3 / 7, 1 / 7]),
+            ("bayesian", 1.0, [2 / 7, 1 / 7, 3 / 7, 1 / 7]),
+            ("bayesian", 2.0, [3 / 11, 2 / 11, 4 / 11, 2 / 11]),
+        ]
         for estimator, alpha, expected in cases:
-            with self.subTest(estimator=estimator, alpha=alpha):
-                model = CountModel(passages, vocabulary, estimator, order=1, alpha=alpha)
-                actual = model.predict()
-                self.assertEqual(len(actual), len(expected))
-                self.assertTrue(all(probability >= 0 for probability in actual))
-                self.assertAlmostEqual(sum(actual), 1, delta=1e-12)
-                for probability, reference in zip(actual, expected, strict=True):
-                    self.assertAlmostEqual(probability, reference, delta=1e-12)
+            model = NGramModel(order=1, vocab_size=len(vocab), estimator=estimator, alpha=alpha)
+            model.fit(passages)
+            dist = model.predict()
+            self.assertTrue(all(p >= 0.0 for p in dist))
+            self.assertAlmostEqual(sum(dist), 1.0, places=12)
+            for actual, ref in zip(dist, expected):
+                self.assertAlmostEqual(actual, ref, places=12)
 
-    def test_log_probability_distinguishes_unknown_and_invalid_targets(self):
-        vocabulary = Vocabulary(["A"])
-        passages = [vocabulary.encode(["A", "A"])]
-        unknown_id, = vocabulary.encode(["unseen"])
-        self.assertEqual(unknown_id, UNK)
+    def test_zero_probability_and_unk_target(self):
+        vocab = Vocabulary(["A"])
+        passages = [vocab.encode(["A", "A"])]
+        # Target IDs are [EOS, UNK, A] (V = 3).
+        mle = NGramModel(order=1, vocab_size=len(vocab), estimator="mle").fit(passages)
+        bayes = NGramModel(order=1, vocab_size=len(vocab), estimator="bayesian", alpha=2.0).fit(passages)
 
-        mle = CountModel(passages, vocabulary, "mle", order=1)
-        predictive = CountModel(passages, vocabulary, "bayesian", order=1, alpha=2)
-        self.assertEqual(mle.log_probability(unknown_id), -math.inf)
-        self.assertAlmostEqual(predictive.log_probability(unknown_id),
-                               math.log(2 / 9), delta=1e-12)
-        with self.assertRaises(ValueError):
-            mle.log_probability(BOS)
+        self.assertEqual(mle.prob(UNK_ID), 0.0)
+        self.assertEqual(mle.log_prob(UNK_ID), -math.inf)
+        # Bayesian: (0 + 2) / (3 + 3 * 2) = 2 / 9.
+        self.assertAlmostEqual(bayes.prob(UNK_ID), 2 / 9, places=12)
+        self.assertAlmostEqual(bayes.log_prob(UNK_ID), math.log(2 / 9), places=12)
 
+    def test_bigram_unseen_context_rules(self):
+        vocab = Vocabulary(["A", "B"])
+        a, b = vocab.encode(["A", "B"])
+        # Training sequences: [BOS, A, A, EOS] and [BOS, A, EOS].
+        # Context (A,) saw [A, EOS, EOS] -> P(EOS|A)=2/3, P(A|A)=1/3.
+        # Context (B,) was never seen.
+        passages = [[a, a], [a]]
 
-class BigramTests(unittest.TestCase):
-    def test_bos_padding_and_estimator_specific_unseen_contexts(self):
-        vocabulary = Vocabulary(["A", "B"])
-        a, b = vocabulary.encode(["A", "B"])
-        passages = [[a, a], [a], []]
-        mle = CountModel(passages, vocabulary, "mle", order=2)
-        self.assertEqual(mle.predict(), (0, 0, 1, 0))
-        self.assertEqual(mle.predict([BOS]), (0, 0, 1, 0))
-        self.assertEqual(mle.predict([BOS, a]), (2 / 3, 0, 1 / 3, 0))
-        self.assertEqual(mle.log_probability(b, [a]), -math.inf)
+        mle = NGramModel(order=2, vocab_size=len(vocab), estimator="mle").fit(passages)
+        self.assertAlmostEqual(mle.prob(a, [BOS_ID]), 1.0, places=12)
+        self.assertEqual(mle.predict([a]), [2 / 3, 0.0, 1 / 3, 0.0])
+        # Unseen context (B,) in MLE backs off to unigram counts: 2 EOS, 3 A out of 5 targets.
+        self.assertEqual(mle.predict([b]), [2 / 5, 0.0, 3 / 5, 0.0])
 
-        # The full training targets are three A and two EOS. B never precedes a target.
-        cases = (
-            ("mle", None, (2 / 5, 0, 3 / 5, 0)),
-            ("map", 1, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
-            ("map", 2, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
-            ("bayesian", 2, (1 / 4, 1 / 4, 1 / 4, 1 / 4)),
-        )
-        for estimator, alpha, expected in cases:
-            with self.subTest(estimator=estimator, alpha=alpha):
-                model = CountModel(passages, vocabulary, estimator, order=2, alpha=alpha)
-                self.assertEqual(model.predict([b]), expected)
-                self.assertAlmostEqual(model.log_probability(a, [b]),
-                                       math.log(expected[2]), delta=1e-12)
+        # Unseen context (B,) in MAP and Bayesian returns uniform 1 / V = 1/4.
+        for estimator, alpha in [("map", 2.0), ("bayesian", 2.0)]:
+            model = NGramModel(order=2, vocab_size=len(vocab), estimator=estimator, alpha=alpha).fit(passages)
+            self.assertEqual(model.predict([b]), [0.25, 0.25, 0.25, 0.25])
 
+    def test_trigram_backoff_to_longest_seen_suffix(self):
+        vocab = Vocabulary(["A", "B", "C"])
+        a, b, c = vocab.encode(["A", "B", "C"])
+        # Sequences: [BOS, BOS, A, B, A, EOS] and [BOS, BOS, B, C, EOS].
+        model = NGramModel(order=3, vocab_size=len(vocab), estimator="mle").fit([[a, b, a], [b, c]])
 
-class TrigramTests(unittest.TestCase):
-    def test_bos_padding_and_longest_observed_suffix(self):
-        vocabulary = Vocabulary(["A", "B", "C"])
-        a, b, c = vocabulary.encode(["A", "B", "C"])
-        model = CountModel([[a, b, a], [b, c]], vocabulary, "mle", order=3)
-
-        # Rows are ordered EOS, UNK, A, B, C.
-        starts = (0, 0, 1 / 2, 1 / 2, 0)
-        self.assertEqual(model.predict(), starts)
-        self.assertEqual(model.predict([BOS, BOS]), starts)
-        self.assertEqual(model.predict([a]), (0, 0, 0, 1, 0))
-        self.assertEqual(model.predict([a]), model.predict([BOS, a]))
-
-        # AB was observed. CB was unseen, but B preceded A and C once each.
-        self.assertEqual(model.predict([a, b]), (0, 0, 1, 0, 0))
-        self.assertEqual(model.log_probability(c, [a, b]), -math.inf)
-        self.assertEqual(model.predict([c, b]), (0, 0, 1 / 2, 0, 1 / 2))
-        self.assertAlmostEqual(model.log_probability(c, [c, b]), math.log(1 / 2),
-                               delta=1e-12)
-
-        # UNK never preceded a target, so the unigram counts supply the row.
-        self.assertEqual(model.predict([a, UNK]), (2 / 7, 0, 2 / 7, 2 / 7, 1 / 7))
+        # Seen trigram context (A, B) -> always followed by A.
+        self.assertEqual(model.predict([a, b]), [0.0, 0.0, 1.0, 0.0, 0.0])
+        # Unseen trigram context (C, B) backs off to bigram (B,) which saw A once and C once.
+        self.assertEqual(model.predict([c, b]), [0.0, 0.0, 0.5, 0.0, 0.5])
+        # Unseen trigram (A, UNK) backs off all the way to unigram (total 7 targets).
+        self.assertEqual(model.predict([a, UNK_ID]), [2 / 7, 0.0, 2 / 7, 2 / 7, 1 / 7])
