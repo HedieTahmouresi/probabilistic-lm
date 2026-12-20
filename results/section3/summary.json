@@ -17,52 +17,6 @@
       "val_unk_rate": 0.11014714047751249
     }
   },
-  "gd_config": {
-    "character": {
-      "lr": 20.0,
-      "steps": 1000
-    },
-    "word": {
-      "lr": 8.0,
-      "steps": 400
-    }
-  },
-  "sgd_config": {
-    "character": [
-      {
-        "batch_size": 64,
-        "lr": 1.0,
-        "epochs": 5
-      },
-      {
-        "batch_size": 512,
-        "lr": 4.0,
-        "epochs": 5
-      },
-      {
-        "batch_size": 4096,
-        "lr": 12.0,
-        "epochs": 5
-      }
-    ],
-    "word": [
-      {
-        "batch_size": 64,
-        "lr": 1.0,
-        "epochs": 3
-      },
-      {
-        "batch_size": 512,
-        "lr": 4.0,
-        "epochs": 3
-      },
-      {
-        "batch_size": 4096,
-        "lr": 8.0,
-        "epochs": 3
-      }
-    ]
-  },
   "gradient_check": {
     "small_v5_max_abs_err": 2.1944582435928783e-11,
     "small_v5_max_rel_err": 3.4033793576676728e-09,

@@ -1,33 +1,16 @@
 """Section 2: Statistical n-gram models (18 combos, priors, data size, rare tokens, adaptive Bayes)."""
 
 from collections import Counter
-import csv
-import json
 import math
 from pathlib import Path
-
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
+from common import load_shakespeare, plt, save_csv, save_fig, save_json
 from probabilistic_lm.count_models import NGramModel
-from probabilistic_lm.data import load_text, split_passages, split_train_val_test
-from probabilistic_lm.tokenization import (
-    BOS_ID,
-    EOS_ID,
-    UNK_ID,
-    Vocabulary,
-    add_boundaries,
-    tokenize_chars,
-    tokenize_words,
-)
+from probabilistic_lm.tokenization import EOS_ID, UNK_ID, add_boundaries, tokenize_chars
 
-DATA_PATH = Path("data/raw/tiny-shakespeare.txt")
 OUT_DIR = Path("results/section2")
-
-# Same Dirichlet prior alpha=2.0 for MAP (mode, pseudocount=1) and Bayesian (mean, pseudocount=2).
-DEFAULT_ALPHA = 2.0
+DEFAULT_ALPHA = 2.0  # Shared prior: MAP uses alpha-1=1, Bayesian uses alpha=2.
 PRIOR_ALPHAS = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0]
 DATA_FRACTIONS = [0.01, 0.05, 0.10, 0.25, 0.50, 1.00]
 ADAPTIVE_ALPHA = 1.0
@@ -35,366 +18,222 @@ ADAPTIVE_ALPHA = 1.0
 
 def evaluate_model(model, val_passages):
     """Compute validation NLL, perplexity, zero-probability rate, and unseen-context rate."""
-    context_len = model.order - 1
-    total_targets = 0
-    zero_count = 0
-    unseen_contexts = 0
-    nonzero_nll_sum = 0.0
+    ctx_len = model.order - 1
+    total = zeros = unseen = 0
+    nll_sum = 0.0
 
     for passage in val_passages:
         seq = add_boundaries(passage, model.order)
-        for i in range(context_len, len(seq)):
-            history = seq[i - context_len : i]
-            target = seq[i]
-            total_targets += 1
-
-            if not model.is_context_seen(history):
-                unseen_contexts += 1
-
+        for i in range(ctx_len, len(seq)):
+            history, target = seq[i - ctx_len : i], seq[i]
+            total += 1
+            unseen += int(not model.is_context_seen(history))
             p = model.prob(target, history)
             if p == 0.0:
-                zero_count += 1
+                zeros += 1
             else:
-                nonzero_nll_sum -= math.log(p)
+                nll_sum -= math.log(p)
 
-    nonzero_targets = total_targets - zero_count
-    nonzero_nll = nonzero_nll_sum / nonzero_targets if nonzero_targets > 0 else math.inf
-    mean_nll = math.inf if zero_count > 0 else nonzero_nll
-    perplexity = math.inf if math.isinf(mean_nll) else math.exp(mean_nll)
-
+    nonzero_nll = nll_sum / (total - zeros) if total > zeros else math.inf
+    mean_nll = math.inf if zeros > 0 else nonzero_nll
     return {
-        "num_targets": total_targets,
+        "num_targets": total,
         "num_contexts": len(model.context_totals),
         "mean_nll": mean_nll,
-        "perplexity": perplexity,
+        "perplexity": math.inf if math.isinf(mean_nll) else math.exp(mean_nll),
         "nonzero_mean_nll": nonzero_nll,
-        "zero_prob_rate": zero_count / total_targets,
-        "unseen_context_rate": unseen_contexts / total_targets,
+        "zero_prob_rate": zeros / total,
+        "unseen_context_rate": unseen / total,
     }
 
 
-def run_18_combinations(datasets):
-    """Train and evaluate all 18 combinations: 2 tokenizers x 3 orders x 3 estimators."""
+def run_18_combinations(data):
+    """Evaluate all 2 tokenizers x 3 orders x 3 estimators."""
     rows = []
-    for tok_name, data in datasets.items():
-        vocab_size = len(data["vocab"])
+    for tok in ("character", "word"):
+        v = len(data[tok]["vocab"])
         for order in (1, 2, 3):
-            for estimator in ("mle", "map", "bayesian"):
-                alpha = None if estimator == "mle" else DEFAULT_ALPHA
-                model = NGramModel(order, vocab_size, estimator=estimator, alpha=alpha)
-                model.fit(data["train"])
-                metrics = evaluate_model(model, data["val"])
-                rows.append({
-                    "tokenizer": tok_name,
-                    "order": order,
-                    "estimator": estimator,
-                    "alpha": alpha,
-                    **metrics,
-                })
+            for est in ("mle", "map", "bayesian"):
+                alpha = None if est == "mle" else DEFAULT_ALPHA
+                model = NGramModel(order, v, estimator=est, alpha=alpha).fit(data[tok]["train"])
+                rows.append({"tokenizer": tok, "order": order, "estimator": est, "alpha": alpha, **evaluate_model(model, data[tok]["val"])})
     return rows
 
 
-def run_prior_sweep(datasets):
-    """Evaluate Bayesian predictive models across Dirichlet prior strengths alpha."""
+def run_prior_sweep(data):
+    """Sweep Dirichlet alpha for Bayesian n-grams by reusing fitted counts."""
     rows = []
-    for tok_name, data in datasets.items():
-        vocab_size = len(data["vocab"])
+    for tok in ("character", "word"):
+        v = len(data[tok]["vocab"])
         for order in (1, 2, 3):
-            # Fit once with alpha=1.0 and reuse counts by varying self.alpha / self.pseudocount.
-            model = NGramModel(order, vocab_size, estimator="bayesian", alpha=1.0)
-            model.fit(data["train"])
+            model = NGramModel(order, v, estimator="bayesian", alpha=1.0).fit(data[tok]["train"])
             for alpha in PRIOR_ALPHAS:
-                model.alpha = alpha
-                model.pseudocount = alpha
-                metrics = evaluate_model(model, data["val"])
-                rows.append({
-                    "tokenizer": tok_name,
-                    "order": order,
-                    "alpha": alpha,
-                    "mean_nll": metrics["mean_nll"],
-                    "perplexity": metrics["perplexity"],
-                })
+                model.alpha = model.pseudocount = alpha
+                m = evaluate_model(model, data[tok]["val"])
+                rows.append({"tokenizer": tok, "order": order, "alpha": alpha, "mean_nll": m["mean_nll"], "perplexity": m["perplexity"]})
     return rows
 
 
-def run_data_size_study(datasets):
-    """Evaluate how training data size affects NLL, zero-prob rate, and unseen-context rate."""
+def run_data_size_study(data):
+    """Measure validation NLL, MLE zero-prob rate, and unseen-context rate vs. training fraction."""
     rows = []
-    for tok_name, data in datasets.items():
-        train_all = data["train"]
-        val_all = data["val"]
-        vocab_size = len(data["vocab"])
-
+    for tok in ("character", "word"):
+        train_all, val_all, v = data[tok]["train"], data[tok]["val"], len(data[tok]["vocab"])
         for frac in DATA_FRACTIONS:
-            n_passages = max(1, int(len(train_all) * frac))
-            subset = train_all[:n_passages]
+            n_pass = max(1, int(len(train_all) * frac))
+            subset = train_all[:n_pass]
             for order in (2, 3):
-                mle = NGramModel(order, vocab_size, estimator="mle").fit(subset)
-                bayes = NGramModel(order, vocab_size, estimator="bayesian", alpha=1.0).fit(subset)
-                mle_m = evaluate_model(mle, val_all)
-                bayes_m = evaluate_model(bayes, val_all)
+                mle_m = evaluate_model(NGramModel(order, v, "mle").fit(subset), val_all)
+                bayes_m = evaluate_model(NGramModel(order, v, "bayesian", alpha=1.0).fit(subset), val_all)
                 rows.append({
-                    "tokenizer": tok_name,
-                    "order": order,
-                    "fraction": frac,
-                    "train_passages": n_passages,
-                    "bayes_nll": bayes_m["mean_nll"],
-                    "bayes_ppl": bayes_m["perplexity"],
-                    "mle_zero_prob_rate": mle_m["zero_prob_rate"],
-                    "unseen_context_rate": bayes_m["unseen_context_rate"],
+                    "tokenizer": tok, "order": order, "fraction": frac, "train_passages": n_pass,
+                    "bayes_nll": bayes_m["mean_nll"], "bayes_ppl": bayes_m["perplexity"],
+                    "mle_zero_prob_rate": mle_m["zero_prob_rate"], "unseen_context_rate": bayes_m["unseen_context_rate"],
                 })
     return rows
 
 
 def run_rare_token_study(word_data):
-    """Compare MLE, MAP, and Bayesian probabilities by target training-frequency bucket."""
-    train_counts = Counter()
-    for passage in word_data["train"]:
-        train_counts.update(passage)
-        train_counts[EOS_ID] += 1
+    """Compare MLE, MAP, and Bayesian probabilities across word-frequency buckets."""
+    counts = Counter()
+    for p in word_data["train"]:
+        counts.update(p)
+        counts[EOS_ID] += 1
 
-    def freq_bucket(token_id):
-        if token_id == UNK_ID or train_counts[token_id] == 0:
+    def bucket_of(tid):
+        if tid == UNK_ID or counts[tid] == 0:
             return "unseen (0 / UNK)"
-        c = train_counts[token_id]
-        if c <= 5:
+        if counts[tid] <= 5:
             return "rare (1-5)"
-        if c <= 50:
-            return "medium (6-50)"
-        return "frequent (>50)"
+        return "medium (6-50)" if counts[tid] <= 50 else "frequent (>50)"
 
-    vocab_size = len(word_data["vocab"])
+    v = len(word_data["vocab"])
     models = {
-        "mle": NGramModel(2, vocab_size, estimator="mle").fit(word_data["train"]),
-        "map": NGramModel(2, vocab_size, estimator="map", alpha=DEFAULT_ALPHA).fit(word_data["train"]),
-        "bayesian": NGramModel(2, vocab_size, estimator="bayesian", alpha=DEFAULT_ALPHA).fit(word_data["train"]),
+        "mle": NGramModel(2, v, "mle").fit(word_data["train"]),
+        "map": NGramModel(2, v, "map", alpha=DEFAULT_ALPHA).fit(word_data["train"]),
+        "bayesian": NGramModel(2, v, "bayesian", alpha=DEFAULT_ALPHA).fit(word_data["train"]),
     }
-
     buckets = ["unseen (0 / UNK)", "rare (1-5)", "medium (6-50)", "frequent (>50)"]
     rows = []
-    for est_name, model in models.items():
-        prob_sums = Counter()
-        zero_counts = Counter()
-        totals = Counter()
+    for est, model in models.items():
+        p_sum, zeros, totals = Counter(), Counter(), Counter()
         for passage in word_data["val"]:
             seq = add_boundaries(passage, order=2)
             for i in range(1, len(seq)):
-                target = seq[i]
-                bucket = freq_bucket(target)
-                p = model.prob(target, [seq[i - 1]])
-                prob_sums[bucket] += p
-                totals[bucket] += 1
-                if p == 0.0:
-                    zero_counts[bucket] += 1
-
-        for bucket in buckets:
-            n = totals[bucket]
-            rows.append({
-                "estimator": est_name,
-                "bucket": bucket,
-                "count": n,
-                "mean_prob": prob_sums[bucket] / n if n else 0.0,
-                "zero_prob_rate": zero_counts[bucket] / n if n else 0.0,
-            })
+                b = bucket_of(seq[i])
+                p = model.prob(seq[i], [seq[i - 1]])
+                p_sum[b] += p
+                totals[b] += 1
+                zeros[b] += int(p == 0.0)
+        for b in buckets:
+            n = totals[b]
+            rows.append({"estimator": est, "bucket": b, "count": n, "mean_prob": p_sum[b] / n if n else 0.0, "zero_prob_rate": zeros[b] / n if n else 0.0})
     return rows
 
 
-def run_frozen_vs_adaptive(datasets):
-    """Compare frozen vs. posterior-updated multi-token Bayesian sequence scoring."""
-    passage_rows = []
-    char_bigram_diffs = []
-    word_bigram_diffs = []
-
-    for tok_name, data in datasets.items():
-        vocab_size = len(data["vocab"])
+def run_frozen_vs_adaptive(data):
+    """Compare frozen vs. posterior-updated multi-token Bayesian scoring."""
+    rows, bigram_diffs = [], {}
+    for tok in ("character", "word"):
+        v = len(data[tok]["vocab"])
         for order in (1, 2, 3):
-            model = NGramModel(order, vocab_size, estimator="bayesian", alpha=ADAPTIVE_ALPHA)
-            model.fit(data["train"])
-
-            diffs = []
-            total_tokens = 0
-            for passage in data["val"]:
-                frozen_lp = model.bayesian_sequence_log_prob(passage, adaptive=False)
-                adaptive_lp = model.bayesian_sequence_log_prob(passage, adaptive=True)
-                diffs.append(adaptive_lp - frozen_lp)
-                total_tokens += len(passage) + 1  # including EOS
-
-            if tok_name == "character" and order == 2:
-                char_bigram_diffs = diffs
-            if tok_name == "word" and order == 2:
-                word_bigram_diffs = diffs
-
-            diffs_arr = np.array(diffs)
-            passage_rows.append({
-                "tokenizer": tok_name,
-                "order": order,
-                "alpha": ADAPTIVE_ALPHA,
-                "mean_delta_logp_per_passage": float(diffs_arr.mean()),
-                "median_delta_logp_per_passage": float(np.median(diffs_arr)),
-                "delta_nll_per_token": float(-diffs_arr.sum() / total_tokens),
-                "frac_adaptive_higher": float(np.mean(diffs_arr > 0)),
+            model = NGramModel(order, v, "bayesian", alpha=ADAPTIVE_ALPHA).fit(data[tok]["train"])
+            diffs = [model.bayesian_sequence_log_prob(p, adaptive=True) - model.bayesian_sequence_log_prob(p, adaptive=False) for p in data[tok]["val"]]
+            total_tokens = sum(len(p) + 1 for p in data[tok]["val"])
+            if order == 2:
+                bigram_diffs[tok] = diffs
+            arr = np.array(diffs)
+            rows.append({
+                "tokenizer": tok, "order": order, "alpha": ADAPTIVE_ALPHA,
+                "mean_delta_logp_per_passage": float(arr.mean()),
+                "median_delta_logp_per_passage": float(np.median(arr)),
+                "delta_nll_per_token": float(-arr.sum() / total_tokens),
+                "frac_adaptive_higher": float(np.mean(arr > 0)),
             })
 
-    # Controlled short-sequence illustration (repetitive vs. diverse).
+    cv = data["character"]["vocab"]
+    c_uni = NGramModel(1, len(cv), "bayesian", alpha=ADAPTIVE_ALPHA).fit(data["character"]["train"])
+    c_bi = NGramModel(2, len(cv), "bayesian", alpha=ADAPTIVE_ALPHA).fit(data["character"]["train"])
     examples = []
-    char_vocab = datasets["character"]["vocab"]
-    char_uni = NGramModel(1, len(char_vocab), "bayesian", alpha=ADAPTIVE_ALPHA).fit(datasets["character"]["train"])
-    char_bi = NGramModel(2, len(char_vocab), "bayesian", alpha=ADAPTIVE_ALPHA).fit(datasets["character"]["train"])
-
-    for label, text, model in [
-        ("char unigram repetitive ('zzzzzzzz')", "zzzzzzzz", char_uni),
-        ("char unigram diverse ('abcdefgh')", "abcdefgh", char_uni),
-        ("char bigram repetitive ('abababab')", "abababab", char_bi),
-        ("char bigram diverse ('abcdefgh')", "abcdefgh", char_bi),
+    for label, txt, m in [
+        ("char unigram repetitive ('zzzzzzzz')", "zzzzzzzz", c_uni),
+        ("char unigram diverse ('abcdefgh')", "abcdefgh", c_uni),
+        ("char bigram repetitive ('abababab')", "abababab", c_bi),
+        ("char bigram diverse ('abcdefgh')", "abcdefgh", c_bi),
     ]:
-        ids = char_vocab.encode(tokenize_chars(text))
-        f_lp = model.bayesian_sequence_log_prob(ids, adaptive=False, include_eos=False)
-        a_lp = model.bayesian_sequence_log_prob(ids, adaptive=True, include_eos=False)
-        examples.append({
-            "case": label,
-            "frozen_logp": f_lp,
-            "adaptive_logp": a_lp,
-            "delta_logp": a_lp - f_lp,
-        })
-
-    return passage_rows, examples, char_bigram_diffs, word_bigram_diffs
+        ids = cv.encode(tokenize_chars(txt))
+        f_lp = m.bayesian_sequence_log_prob(ids, adaptive=False, include_eos=False)
+        a_lp = m.bayesian_sequence_log_prob(ids, adaptive=True, include_eos=False)
+        examples.append({"case": label, "frozen_logp": f_lp, "adaptive_logp": a_lp, "delta_logp": a_lp - f_lp})
+    return rows, examples, bigram_diffs["character"], bigram_diffs["word"]
 
 
-def plot_prior_sensitivity(prior_rows, out_dir):
-    """Plot validation NLL across Dirichlet prior strengths alpha."""
+def plot_results(prior_rows, size_rows, rare_rows, char_diffs, word_diffs):
+    """Save the 4 Section 2 plots."""
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for ax, tok_name in zip(axes, ("character", "word")):
+    for ax, tok in zip(axes, ("character", "word")):
         for order in (1, 2, 3):
-            sub = [r for r in prior_rows if r["tokenizer"] == tok_name and r["order"] == order]
+            sub = [r for r in prior_rows if r["tokenizer"] == tok and r["order"] == order]
             ax.plot([r["alpha"] for r in sub], [r["mean_nll"] for r in sub], "o-", label=f"{order}-gram")
         ax.set_xscale("log")
-        ax.set_xlabel("Dirichlet prior alpha")
-        ax.set_ylabel("Validation NLL (nats/token)")
-        ax.set_title(f"{tok_name.capitalize()} Bayesian Models")
+        ax.set(xlabel="Dirichlet prior alpha", ylabel="Validation NLL (nats/token)", title=f"{tok.capitalize()} Bayesian Models")
         ax.legend()
-    fig.tight_layout()
-    fig.savefig(out_dir / "prior_sensitivity.png", dpi=150)
-    plt.close(fig)
+    save_fig(fig, OUT_DIR / "prior_sensitivity.png")
 
-
-def plot_data_size(size_rows, out_dir):
-    """Plot validation NLL and unseen-context rate vs. training data fraction."""
     fig, (ax_nll, ax_unseen) = plt.subplots(1, 2, figsize=(10, 4))
-    for tok_name in ("character", "word"):
+    for tok in ("character", "word"):
         for order in (2, 3):
-            sub = [r for r in size_rows if r["tokenizer"] == tok_name and r["order"] == order]
+            sub = [r for r in size_rows if r["tokenizer"] == tok and r["order"] == order]
             fracs = [r["fraction"] * 100 for r in sub]
-            label = f"{tok_name[:4]} {order}-gram"
-            ax_nll.plot(fracs, [r["bayes_nll"] for r in sub], "o-", label=label)
-            ax_unseen.plot(fracs, [r["unseen_context_rate"] * 100 for r in sub], "o-", label=label)
-
-    ax_nll.set_xlabel("Training set size (%)")
-    ax_nll.set_ylabel("Bayesian Validation NLL (alpha=1)")
-    ax_nll.set_title("Validation NLL vs. Data Size")
+            ax_nll.plot(fracs, [r["bayes_nll"] for r in sub], "o-", label=f"{tok[:4]} {order}-gram")
+            ax_unseen.plot(fracs, [r["unseen_context_rate"] * 100 for r in sub], "o-", label=f"{tok[:4]} {order}-gram")
+    ax_nll.set(xlabel="Training set size (%)", ylabel="Bayesian Validation NLL (alpha=1)", title="Validation NLL vs. Data Size")
+    ax_unseen.set(xlabel="Training set size (%)", ylabel="Unseen-context rate (%)", title="Unseen Contexts vs. Data Size")
     ax_nll.legend()
-
-    ax_unseen.set_xlabel("Training set size (%)")
-    ax_unseen.set_ylabel("Unseen-context rate (%)")
-    ax_unseen.set_title("Unseen Contexts vs. Data Size")
     ax_unseen.legend()
+    save_fig(fig, OUT_DIR / "data_size_effect.png")
 
-    fig.tight_layout()
-    fig.savefig(out_dir / "data_size_effect.png", dpi=150)
-    plt.close(fig)
-
-
-def plot_rare_tokens(rare_rows, out_dir):
-    """Plot average assigned probability per word frequency bucket (log scale)."""
     buckets = ["unseen (0 / UNK)", "rare (1-5)", "medium (6-50)", "frequent (>50)"]
-    estimators = ["mle", "map", "bayesian"]
-    x = np.arange(len(buckets))
-    width = 0.25
-
+    x, w = np.arange(len(buckets)), 0.25
     fig, ax = plt.subplots(figsize=(8, 4))
-    for idx, est in enumerate(estimators):
-        vals = [
-            next(r["mean_prob"] for r in rare_rows if r["estimator"] == est and r["bucket"] == b)
-            for b in buckets
-        ]
-        # Replace exact zero with a tiny floor only for display on log axis (annotated separately).
-        ax.bar(x + (idx - 1) * width, vals, width, label=est.upper())
-
+    for idx, est in enumerate(("mle", "map", "bayesian")):
+        vals = [next(r["mean_prob"] for r in rare_rows if r["estimator"] == est and r["bucket"] == b) for b in buckets]
+        ax.bar(x + (idx - 1) * w, vals, w, label=est.upper())
     ax.set_yscale("log")
-    ax.set_xticks(x)
-    ax.set_xticklabels(buckets)
-    ax.set_ylabel("Mean assigned probability (log scale)")
-    ax.set_title("Word Bigram Probabilities by Training Frequency Bucket")
+    ax.set(xticks=x, xticklabels=buckets, ylabel="Mean assigned probability (log scale)", title="Word Bigram Probabilities by Training Frequency")
     ax.legend()
-    fig.tight_layout()
-    fig.savefig(out_dir / "rare_tokens.png", dpi=150)
-    plt.close(fig)
+    save_fig(fig, OUT_DIR / "rare_tokens.png")
 
-
-def plot_frozen_vs_adaptive(char_diffs, word_diffs, out_dir):
-    """Plot distribution of (adaptive - frozen) log-probability differences across validation passages."""
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for ax, diffs, title in [
-        (axes[0], char_diffs, "Character Bigram (alpha=1)"),
-        (axes[1], word_diffs, "Word Bigram (alpha=1)"),
-    ]:
+    for ax, diffs, title in [(axes[0], char_diffs, "Character Bigram (alpha=1)"), (axes[1], word_diffs, "Word Bigram (alpha=1)")]:
         arr = np.array(diffs)
         lo, hi = np.percentile(arr, [2, 98])
-        clipped = arr[(arr >= lo) & (arr <= hi)]
-        ax.hist(clipped, bins=30, alpha=0.8, edgecolor="black")
-        ax.axvline(0.0, color="red", linestyle="--", label="Zero difference")
-        ax.axvline(arr.mean(), color="green", linestyle="-", label=f"Mean = {arr.mean():+.2f}")
-        ax.set_xlabel("log P(adaptive) - log P(frozen) per passage")
-        ax.set_ylabel("Number of validation passages")
-        ax.set_title(title)
+        ax.hist(arr[(arr >= lo) & (arr <= hi)], bins=30, alpha=0.8, edgecolor="black")
+        ax.axvline(0.0, color="red", linestyle="--", label="Zero")
+        ax.axvline(arr.mean(), color="green", label=f"Mean = {arr.mean():+.2f}")
+        ax.set(xlabel="log P(adaptive) - log P(frozen) per passage", ylabel="Validation passages", title=title)
         ax.legend()
-    fig.tight_layout()
-    fig.savefig(out_dir / "frozen_vs_adaptive.png", dpi=150)
-    plt.close(fig)
-
-
-def save_csv(path, rows):
-    """Write a list of dicts to a CSV file."""
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    save_fig(fig, OUT_DIR / "frozen_vs_adaptive.png")
 
 
 def main():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    data = load_shakespeare()
+    combos = run_18_combinations(data)
+    prior_rows = run_prior_sweep(data)
+    size_rows = run_data_size_study(data)
+    rare_rows = run_rare_token_study(data["word"])
+    adaptive_rows, adaptive_examples, char_diffs, word_diffs = run_frozen_vs_adaptive(data)
 
-    text = load_text(DATA_PATH)
-    splits = split_train_val_test(split_passages(text), train_ratio=0.8, val_ratio=0.1)
+    for fname, rows in [
+        ("combos_18.csv", combos), ("prior_sweep.csv", prior_rows),
+        ("data_size.csv", size_rows), ("rare_tokens.csv", rare_rows),
+        ("frozen_vs_adaptive.csv", adaptive_rows),
+    ]:
+        save_csv(OUT_DIR / fname, rows)
 
-    datasets = {}
-    for tok_name, tok_fn in [("character", tokenize_chars), ("word", tokenize_words)]:
-        train_toks = [tok_fn(p) for p in splits["train"]]
-        val_toks = [tok_fn(p) for p in splits["validation"]]
-        vocab = Vocabulary.from_passages(train_toks)
-        datasets[tok_name] = {
-            "vocab": vocab,
-            "train": [vocab.encode(p) for p in train_toks],
-            "val": [vocab.encode(p) for p in val_toks],
-        }
+    plot_results(prior_rows, size_rows, rare_rows, char_diffs, word_diffs)
 
-    combos = run_18_combinations(datasets)
-    prior_rows = run_prior_sweep(datasets)
-    size_rows = run_data_size_study(datasets)
-    rare_rows = run_rare_token_study(datasets["word"])
-    adaptive_rows, adaptive_examples, char_diffs, word_diffs = run_frozen_vs_adaptive(datasets)
-
-    save_csv(OUT_DIR / "combos_18.csv", combos)
-    save_csv(OUT_DIR / "prior_sweep.csv", prior_rows)
-    save_csv(OUT_DIR / "data_size.csv", size_rows)
-    save_csv(OUT_DIR / "rare_tokens.csv", rare_rows)
-    save_csv(OUT_DIR / "frozen_vs_adaptive.csv", adaptive_rows)
-
-    plot_prior_sensitivity(prior_rows, OUT_DIR)
-    plot_data_size(size_rows, OUT_DIR)
-    plot_rare_tokens(rare_rows, OUT_DIR)
-    plot_frozen_vs_adaptive(char_diffs, word_diffs, OUT_DIR)
-
-    summary = {
+    save_json(OUT_DIR / "summary.json", {
         "default_alpha": DEFAULT_ALPHA,
         "combos_18": combos,
         "best_bayesian_alphas": {
@@ -402,25 +241,18 @@ def main():
                 [r for r in prior_rows if r["tokenizer"] == tok and r["order"] == order],
                 key=lambda r: r["mean_nll"],
             )
-            for tok in ("character", "word")
-            for order in (1, 2, 3)
+            for tok in ("character", "word") for order in (1, 2, 3)
         },
         "rare_tokens": rare_rows,
         "frozen_vs_adaptive_validation": adaptive_rows,
         "frozen_vs_adaptive_examples": adaptive_examples,
-    }
-    (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    })
 
     print("=== 18-Combination Summary (Validation Split) ===")
     for r in combos:
-        nll_str = "inf" if math.isinf(r["mean_nll"]) else f"{r['mean_nll']:.4f}"
-        ppl_str = "inf" if math.isinf(r["perplexity"]) else f"{r['perplexity']:.2f}"
-        print(
-            f"{r['tokenizer']:9s} {r['order']}-gram {r['estimator']:8s} | "
-            f"NLL={nll_str:>7s} PPL={ppl_str:>8s} | "
-            f"zero={r['zero_prob_rate']*100:5.2f}% unseen_ctx={r['unseen_context_rate']*100:5.2f}%"
-        )
-    print(f"\nSaved all Section 2 outputs to {OUT_DIR}/")
+        nll = "inf" if math.isinf(r["mean_nll"]) else f"{r['mean_nll']:.4f}"
+        ppl = "inf" if math.isinf(r["perplexity"]) else f"{r['perplexity']:.2f}"
+        print(f"{r['tokenizer']:9s} {r['order']}-gram {r['estimator']:8s} | NLL={nll:>7s} PPL={ppl:>8s} | zero={r['zero_prob_rate']*100:5.2f}% unseen={r['unseen_context_rate']*100:5.2f}%")
 
 
 if __name__ == "__main__":

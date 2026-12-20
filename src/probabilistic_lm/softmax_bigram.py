@@ -7,14 +7,12 @@ from probabilistic_lm.tokenization import add_boundaries
 
 def extract_bigram_pairs(encoded_passages):
     """Build (context_id, target_id) arrays from encoded passages with BOS/EOS boundaries."""
-    xs = []
-    ys = []
+    xs, ys = [], []
     for passage in encoded_passages:
         seq = add_boundaries(passage, order=2)
-        if len(seq) < 2:
-            continue
-        xs.extend(seq[:-1])
-        ys.extend(seq[1:])
+        if len(seq) >= 2:
+            xs.extend(seq[:-1])
+            ys.extend(seq[1:])
     return np.array(xs, dtype=np.int64), np.array(ys, dtype=np.int64)
 
 
@@ -44,6 +42,15 @@ def log_softmax(logits, temperature=1.0):
     return shifted - np.log(np.sum(np.exp(shifted), axis=-1, keepdims=True))
 
 
+def _smoothed_targets(y, vocab_size, eps):
+    """Build target matrix q[n, j] = (1 - eps) * 1[j == y[n]] + eps / V."""
+    if not (0.0 <= eps < 1.0):
+        raise ValueError("label_smoothing must be in [0, 1)")
+    q = np.full((len(y), vocab_size), eps / vocab_size, dtype=float)
+    q[np.arange(len(y)), y] += 1.0 - eps
+    return q
+
+
 class SoftmaxBigramModel:
     """Bigram model parameterized by a V x V logit matrix W."""
 
@@ -53,44 +60,32 @@ class SoftmaxBigramModel:
 
     def predict_probs(self, context_id=None, temperature=1.0):
         """Return next-token probabilities for one context row or all V rows."""
-        if context_id is not None:
-            return softmax(self.W[context_id], temperature=temperature)
-        return softmax(self.W, temperature=temperature)
+        logits = self.W[context_id] if context_id is not None else self.W
+        return softmax(logits, temperature=temperature)
 
     def loss_and_grad(self, x, y, label_smoothing=0.0, temperature=1.0):
         """Compute cross-entropy loss and analytical gradient from raw (x, y) pairs."""
-        if not (0.0 <= label_smoothing < 1.0):
-            raise ValueError("label_smoothing must be in [0, 1)")
         x = np.asarray(x, dtype=np.int64)
         y = np.asarray(y, dtype=np.int64)
         n = len(x)
-        v = self.vocab_size
-        eps = label_smoothing
 
         log_p = log_softmax(self.W[x], temperature=temperature)
         p = np.exp(log_p)
-
-        # Smoothed target: q_n(j) = (1 - eps) * 1[j == y_n] + eps / V
-        q = np.full_like(p, eps / v)
-        q[np.arange(n), y] += 1.0 - eps
+        q = _smoothed_targets(y, self.vocab_size, label_smoothing)
 
         loss = float(-np.sum(q * log_p) / n)
-        diff = (p - q) / (n * temperature)
-
         grad = np.zeros_like(self.W)
-        np.add.at(grad, x, diff)
+        np.add.at(grad, x, (p - q) / (n * temperature))
         return loss, grad
 
     def loss_and_grad_from_counts(self, counts, label_smoothing=0.0, temperature=1.0):
         """Compute the exact same full-batch loss and gradient from a V x V count matrix."""
         if not (0.0 <= label_smoothing < 1.0):
             raise ValueError("label_smoothing must be in [0, 1)")
-        v = self.vocab_size
-        eps = label_smoothing
         row_totals = counts.sum(axis=1, keepdims=True)
         n = float(row_totals.sum())
 
-        smooth_counts = (1.0 - eps) * counts + (eps / v) * row_totals
+        smooth_counts = (1.0 - label_smoothing) * counts + (label_smoothing / self.vocab_size) * row_totals
         log_p = log_softmax(self.W, temperature=temperature)
         p = np.exp(log_p)
 
@@ -106,20 +101,15 @@ class SoftmaxBigramModel:
     def fit_gd(self, counts, lr, num_steps, label_smoothing=0.0, val_pairs=None, record_every=1):
         """Run full-batch gradient descent using the exact bigram count matrix."""
         history = []
-        for step in range(num_steps):
+        for step in range(num_steps + 1):
             loss, grad = self.loss_and_grad_from_counts(counts, label_smoothing=label_smoothing)
-            if step % record_every == 0:
+            if step % record_every == 0 or step == num_steps:
                 entry = {"step": step, "train_loss": loss}
                 if val_pairs is not None:
                     entry["val_nll"] = self.evaluate_nll(val_pairs[0], val_pairs[1])
                 history.append(entry)
-            self.W -= lr * grad
-
-        final_loss, _ = self.loss_and_grad_from_counts(counts, label_smoothing=label_smoothing)
-        entry = {"step": num_steps, "train_loss": final_loss}
-        if val_pairs is not None:
-            entry["val_nll"] = self.evaluate_nll(val_pairs[0], val_pairs[1])
-        history.append(entry)
+            if step < num_steps:
+                self.W -= lr * grad
         return history
 
     def fit_sgd(self, x, y, lr, epochs, batch_size, seed=42, label_smoothing=0.0, val_pairs=None):
@@ -128,52 +118,35 @@ class SoftmaxBigramModel:
             raise ValueError("label_smoothing must be in [0, 1)")
         rng = np.random.default_rng(seed)
         n = len(x)
-        v = self.vocab_size
-        eps = label_smoothing
 
-        history = [{
-            "epoch": 0,
-            "steps": 0,
-            "train_nll": self.evaluate_nll(x, y),
-            "val_nll": self.evaluate_nll(val_pairs[0], val_pairs[1]) if val_pairs is not None else None,
-        }]
+        def record(epoch, steps):
+            return {
+                "epoch": epoch,
+                "steps": steps,
+                "train_nll": self.evaluate_nll(x, y),
+                "val_nll": self.evaluate_nll(val_pairs[0], val_pairs[1]) if val_pairs is not None else None,
+            }
 
+        history = [record(0, 0)]
         total_steps = 0
         for epoch in range(1, epochs + 1):
             order = rng.permutation(n)
             for start in range(0, n, batch_size):
                 idx = order[start : start + batch_size]
-                xb = x[idx]
-                yb = y[idx]
-                b = len(xb)
-
+                xb, yb = x[idx], y[idx]
                 p = softmax(self.W[xb])
-                q = np.full_like(p, eps / v)
-                q[np.arange(b), yb] += 1.0 - eps
-                grad_batch = (p - q) / b
-
+                q = _smoothed_targets(yb, self.vocab_size, label_smoothing)
                 # Update only active rows instead of allocating a full V x V gradient matrix.
-                np.add.at(self.W, xb, -lr * grad_batch)
+                np.add.at(self.W, xb, -lr * (p - q) / len(xb))
                 total_steps += 1
-
-            entry = {
-                "epoch": epoch,
-                "steps": total_steps,
-                "train_nll": self.evaluate_nll(x, y),
-                "val_nll": self.evaluate_nll(val_pairs[0], val_pairs[1]) if val_pairs is not None else None,
-            }
-            history.append(entry)
+            history.append(record(epoch, total_steps))
         return history
 
 
 def numerical_gradient(loss_fn, W, eps=1e-5, indices=None):
     """Estimate dL/dW using central finite differences."""
     grad = np.zeros_like(W, dtype=float)
-    if indices is None:
-        rows, cols = W.shape
-        coords = [(i, j) for i in range(rows) for j in range(cols)]
-    else:
-        coords = indices
+    coords = indices if indices is not None else [(i, j) for i in range(W.shape[0]) for j in range(W.shape[1])]
 
     W_work = W.astype(float, copy=True)
     for i, j in coords:
@@ -201,9 +174,8 @@ def full_hessian(W, counts):
 
     hessian = np.zeros((v * v, v * v), dtype=float)
     for i in range(v):
-        start = i * v
-        end = start + v
-        hessian[start:end, start:end] = row_hessian(W[i], weight=row_totals[i] / n)
+        s = slice(i * v, (i + 1) * v)
+        hessian[s, s] = row_hessian(W[i], weight=row_totals[i] / n)
     return hessian
 
 

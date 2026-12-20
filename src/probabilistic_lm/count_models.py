@@ -3,6 +3,8 @@
 from collections import Counter, defaultdict
 import math
 
+import numpy as np
+
 from probabilistic_lm.tokenization import BOS_ID, EOS_ID, add_boundaries
 
 
@@ -100,6 +102,21 @@ class NGramModel:
     def predict(self, history=()):
         """Return the full probability distribution over EOS, UNK, and source token IDs."""
         return [self.prob(tid, history) for tid in self.target_ids]
+
+    def predict_probs(self, history=()):
+        """Return next-token probabilities as a length-V NumPy array (with P(BOS) = 0)."""
+        vocab_size = self.num_targets + EOS_ID
+        context = self._lookup_context(history)
+        total = self.context_totals.get(context, 0)
+        probs = np.zeros(vocab_size, dtype=float)
+        if total == 0:
+            probs[EOS_ID:] = 1.0 / self.num_targets
+            return probs
+        denom = total + self.num_targets * self.pseudocount
+        probs[EOS_ID:] = self.pseudocount / denom
+        for tid, count in self.counts[context].items():
+            probs[tid] = (count + self.pseudocount) / denom
+        return probs
 
     def sequence_log_prob(self, passage, include_eos=True):
         """Compute total natural log-probability of a passage using fixed training counts."""
