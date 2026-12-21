@@ -14,7 +14,10 @@ def make_logit_fn(model):
     if callable(model):
         return model
     if isinstance(model, SoftmaxBigramModel):
-        return lambda history: model.W[history[-1] if history else BOS_ID].astype(float, copy=True)
+        def softmax_logits(history):
+            ctx = history[-1] if history else BOS_ID
+            return model.W[ctx].astype(float, copy=True)
+        return softmax_logits
     if isinstance(model, NGramModel):
         def ngram_logits(history):
             probs = model.predict_probs(history)
@@ -101,45 +104,64 @@ def greedy_decode(model, prompt_ids, max_new_tokens, min_new_tokens=0,
     return generated, total_log_prob
 
 
+def _beam_rank_score(log_prob, length, length_penalty):
+    """Score a beam hypothesis using optional length normalization log_p / length^gamma."""
+    if length == 0 or length_penalty == 0.0:
+        return log_prob
+    return log_prob / (length ** length_penalty)
+
+
 def beam_search_decode(model, prompt_ids, max_new_tokens, beam_width=3, length_penalty=0.0,
                        min_new_tokens=0, stop_on_eos=True, ban_bos=True, ban_unk=True,
                        return_all=False):
     """Maintain the top beam_width hypotheses scored by (length-normalized) log-probability."""
     if beam_width < 1:
         raise ValueError("beam_width must be at least 1")
+
     logit_fn = make_logit_fn(model)
     prompt = list(prompt_ids)
-    beams = [([], 0.0, False)]  # (generated_ids, sum_log_prob, finished)
-
-    def rank_score(log_p, length):
-        return log_p / (length ** length_penalty) if length > 0 and length_penalty != 0.0 else log_p
+    # Each beam entry is (generated_ids, sum_log_prob, finished).
+    beams = [([], 0.0, False)]
 
     for step in range(max_new_tokens):
         candidates = []
-        for gen, log_p, done in beams:
-            if done:
-                candidates.append((gen, log_p, True))
+        for seq, log_p, finished in beams:
+            if finished:
+                candidates.append((seq, log_p, True))
                 continue
 
-            raw_logits = np.asarray(logit_fn(prompt + gen), dtype=float)
+            raw_logits = np.asarray(logit_fn(prompt + seq), dtype=float)
             raw_log_p = log_softmax(raw_logits)
             masked = mask_logits(raw_logits, step, min_new_tokens, ban_bos, ban_unk)
             valid_ids = np.flatnonzero(np.isfinite(masked))
             if len(valid_ids) == 0:
                 raise ValueError("No allowed tokens available to decode")
 
-            top_ext = valid_ids[np.argsort(-raw_log_p[valid_ids], kind="stable")[:beam_width]]
-            for tid in top_ext:
+            # Expand only the top beam_width extensions from this beam.
+            order = np.argsort(-raw_log_p[valid_ids], kind="stable")
+            top_ids = valid_ids[order[:beam_width]]
+            for tid in top_ids:
                 tid = int(tid)
-                candidates.append((gen + [tid], log_p + float(raw_log_p[tid]), stop_on_eos and tid == EOS_ID))
+                new_seq = seq + [tid]
+                new_log_p = log_p + float(raw_log_p[tid])
+                is_done = stop_on_eos and (tid == EOS_ID)
+                candidates.append((new_seq, new_log_p, is_done))
 
-        candidates.sort(key=lambda item: (-rank_score(item[1], len(item[0])), item[0]))
+        candidates.sort(
+            key=lambda item: (-_beam_rank_score(item[1], len(item[0]), length_penalty), item[0])
+        )
         beams = candidates[:beam_width]
-        if all(done for _, _, done in beams):
+        if all(finished for _, _, finished in beams):
             break
 
-    ranked = [(gen, lp, rank_score(lp, len(gen))) for gen, lp, _ in beams]
-    return ranked if return_all else (ranked[0][0], ranked[0][1])
+    ranked = [
+        (seq, lp, _beam_rank_score(lp, len(seq), length_penalty))
+        for seq, lp, _ in beams
+    ]
+    if return_all:
+        return ranked
+    best_seq, best_log_p, _ = ranked[0]
+    return best_seq, best_log_p
 
 
 def sample_decode(model, prompt_ids, max_new_tokens, temperature=1.0, top_k=None, top_p=None,
@@ -224,7 +246,11 @@ def build_counterexample_model():
         1: np.array([0.50, 0.25, 0.25], dtype=float),  # 0.35 * 0.50 = 0.175 (b -> a)
         2: np.array([0.90, 0.05, 0.05], dtype=float),  # 0.25 * 0.90 = 0.225 (c -> a)
     }
-    return (lambda history: np.log(step1 if not history else step2[history[-1]])), id_to_token
+    def toy_logits(history):
+        probs = step1 if not history else step2[history[-1]]
+        return np.log(probs)
+
+    return toy_logits, id_to_token
 
 
 def distinct_ngram_ratio(tokens, n):

@@ -55,7 +55,7 @@ class NGramModel:
             raise ValueError("Training data must contain at least one non-empty passage")
         return self
 
-    def _get_context(self, history):
+    def get_context(self, history):
         """Extract the fixed-length context tuple (BOS-padded on the left if short)."""
         context_len = self.order - 1
         if context_len == 0:
@@ -64,9 +64,9 @@ class NGramModel:
         pad_len = context_len - len(recent)
         return (BOS_ID,) * pad_len + recent
 
-    def _lookup_context(self, history):
+    def active_context(self, history):
         """Find the active context; MLE backs off to the longest seen suffix."""
-        context = self._get_context(history)
+        context = self.get_context(history)
         if self.estimator == "mle":
             while context not in self.context_totals and len(context) > 0:
                 context = context[1:]
@@ -74,7 +74,7 @@ class NGramModel:
 
     def is_context_seen(self, history):
         """Return True if the full (order - 1)-gram context appeared in training."""
-        context = self._get_context(history)
+        context = self.get_context(history)
         return self.context_totals.get(context, 0) > 0
 
     def prob(self, target_id, history=()):
@@ -82,7 +82,7 @@ class NGramModel:
         if target_id < EOS_ID or target_id >= EOS_ID + self.num_targets:
             raise ValueError(f"Invalid target token ID: {target_id}")
 
-        context = self._lookup_context(history)
+        context = self.active_context(history)
         total = self.context_totals.get(context, 0)
 
         # Unseen context rule: Bayesian and MAP fall back to the uniform Dirichlet prior (1 / V).
@@ -106,7 +106,7 @@ class NGramModel:
     def predict_probs(self, history=()):
         """Return next-token probabilities as a length-V NumPy array (with P(BOS) = 0)."""
         vocab_size = self.num_targets + EOS_ID
-        context = self._lookup_context(history)
+        context = self.active_context(history)
         total = self.context_totals.get(context, 0)
         probs = np.zeros(vocab_size, dtype=float)
         if total == 0:
