@@ -17,10 +17,10 @@ from probabilistic_lm.evaluation import (
     cross_entropy_from_prob,
     evaluate_passages,
     is_in_top_k,
+    is_lossless,
     make_prob_fn,
     nll_from_prob,
     perplexity,
-    top_k_ids,
 )
 from probabilistic_lm.softmax_bigram import (
     SoftmaxBigramModel,
@@ -57,9 +57,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(brier_score_step([1 / 3, 1 / 3, 1 / 3], 0), 2 / 3, places=12)
         self.assertAlmostEqual(brier_score_step([1.0, 0.0, 0.0], 1), 2.0, places=12)
 
-        # Tie-breaking in top_k_ids and is_in_top_k is ascending by token ID.
-        tied = np.array([0.1, 0.3, 0.3, 0.3])
-        self.assertEqual(top_k_ids(tied, 2).tolist(), [1, 2])
+        # Tie-breaking in is_in_top_k is ascending by token ID (works on lists and arrays).
+        tied = [0.1, 0.3, 0.3, 0.3]
         self.assertTrue(is_in_top_k(tied, 1, 2))
         self.assertTrue(is_in_top_k(tied, 2, 2))
         self.assertFalse(is_in_top_k(tied, 3, 2))
@@ -124,7 +123,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(soft_res["doc_level"]["bpb"])
         self.assertEqual(soft_res["unk_tokens"], 1)
 
-        # Mismatched decode must also be rejected.
+        # Mismatched decode or missing vocab must also be rejected.
+        self.assertFalse(is_lossless(enc, raw_passages, vocab=None))
         with self.assertRaises(ValueError):
             evaluate_passages(uniform_probs, enc, raw_passages=["aa"], vocab=vocab, require_bpb=True)
 

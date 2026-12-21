@@ -545,7 +545,7 @@ At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appen
 - **Negative log-likelihood (nats):** $\text{NLL} = -\frac{1}{N}\sum_{t=1}^N \ln p_t(y_t)$.
 - **Cross-entropy (bits/token):** $H = -\frac{1}{N}\sum_{t=1}^N \log_2 p_t(y_t) = \text{NLL} / \ln 2$.
 - **Perplexity:** $\text{PPL} = \exp(\text{NLL}) = 2^H$.
-- **Bits per Byte (BPB):** $\text{BPB} = \frac{\sum_d N_d H_d}{\sum_d B_d}$, where $B_d = \text{len}(\text{raw\_text}_d.\text{encode}(\text{"utf-8"}))$. Our `bits_per_byte` and `verify_lossless` helpers raise a `ValueError` if any `<UNK>` token appears or if decoding fails to recover the raw text.
+- **Bits per Byte (BPB):** $\text{BPB} = \frac{\sum_d N_d H_d}{\sum_d B_d}$, where $B_d = \text{len}(\text{raw\_text}_d.\text{encode}(\text{"utf-8"}))$. Our `is_lossless` and `bits_per_byte` helpers reject any `<UNK>` token or decode mismatch with a `ValueError`.
 - **Top-1 and Top-5 accuracy:** fraction of steps where $y_t$ is in the highest $k$ probabilities (ties broken by ascending token ID).
 - **Multi-class Brier score ($\in [0, 2]$):** $\text{BS} = \frac{1}{N}\sum_{t=1}^N \sum_{j=0}^{V-1}(p_t(j) - \mathbf{1}[j = y_t])^2 = \frac{1}{N}\sum_{t=1}^N \big(\|p_t\|_2^2 - 2p_t(y_t) + 1\big)$.
 

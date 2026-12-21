@@ -14,7 +14,7 @@ def make_prob_fn(model):
     if callable(model):
         return model
     if isinstance(model, NGramModel):
-        # Cache each seen context once so repeated contexts (like unigram or spaces) stay fast.
+        # Cache each seen context once so repeated contexts stay fast on large vocabularies.
         cache = {}
         def ngram_probs(history):
             ctx = model.active_context(history)
@@ -46,21 +46,13 @@ def perplexity(mean_nll):
     return math.inf if math.isinf(mean_nll) else math.exp(mean_nll)
 
 
-def top_k_ids(probs, k):
-    """Return the k highest-probability token IDs (ties broken by ascending ID)."""
-    if k < 1:
-        raise ValueError("k must be at least 1")
-    arr = np.asarray(probs, dtype=float)
-    return np.argsort(-arr, kind="stable")[: min(k, len(arr))]
-
-
 def is_in_top_k(probs, target_id, k):
-    """Check whether target_id is in the top k (ties broken by ascending ID)."""
-    if k < 1:
-        raise ValueError("k must be at least 1")
-    p_y = probs[target_id]
-    better = int(np.sum(probs > p_y)) + int(np.sum(probs[:target_id] == p_y))
-    return better < k
+    """Check whether target_id is in the top k (ascending token ID breaks ties)."""
+    arr = np.asarray(probs, dtype=float)
+    p_y = arr[target_id]
+    # Count how many tokens rank ahead of target_id without sorting the full vocab.
+    rank = int(np.sum(arr > p_y)) + int(np.sum(arr[:target_id] == p_y))
+    return rank < k
 
 
 def brier_score_step(probs, target_id):
@@ -70,55 +62,34 @@ def brier_score_step(probs, target_id):
     return float(np.sum(diff * diff))
 
 
-def verify_lossless(encoded_passages, raw_passages=None, vocab=None):
-    """Raise ValueError if encoded passages contain <UNK> or fail to decode to raw text."""
-    for enc in encoded_passages:
-        if UNK_ID in enc:
-            raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
-
-    if raw_passages is None:
-        return
-    if len(encoded_passages) != len(raw_passages):
-        raise ValueError("encoded_passages and raw_passages must have the same length")
-    if vocab is not None:
-        for enc, raw in zip(encoded_passages, raw_passages):
-            if vocab.decode(enc) != raw:
-                raise ValueError("Decoded tokens do not match the raw text")
-
-
-def _is_lossless(encoded_passages, raw_passages, vocab):
-    """Return True if passages contain no <UNK> and match raw_passages when vocab is given."""
+def is_lossless(encoded_passages, raw_passages, vocab):
+    """Return True if passages have no <UNK> and decode back to raw_passages."""
+    if raw_passages is None or vocab is None or len(encoded_passages) != len(raw_passages):
+        return False
     if any(UNK_ID in enc for enc in encoded_passages):
         return False
-    if vocab is None:
-        return True
-    return all(vocab.decode(enc) == raw for enc, raw in zip(encoded_passages, raw_passages))
+    try:
+        return all(vocab.decode(enc) == raw for enc, raw in zip(encoded_passages, raw_passages))
+    except ValueError:
+        return False
 
 
 def bits_per_byte(total_bits, raw_passages, encoded_passages=None, vocab=None):
     """Compute total cross-entropy bits divided by total raw UTF-8 bytes."""
-    if encoded_passages is not None:
-        verify_lossless(encoded_passages, raw_passages, vocab)
+    if encoded_passages is not None and not is_lossless(encoded_passages, raw_passages, vocab):
+        raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
     total_bytes = sum(len(text.encode("utf-8")) for text in raw_passages)
-    if total_bytes <= 0:
-        raise ValueError("Total UTF-8 byte count must be positive")
     return total_bits / total_bytes
 
 
-def evaluate_passage(prob_fn, passage, raw_text=None, ctx_len=1,
-                     top_k=5, include_eos=True, bpb_valid=False):
-    """Evaluate all step-level metrics on a single encoded passage."""
+def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
+    """Accumulate raw metric totals over all predicted tokens in one passage."""
     seq = [BOS_ID] * ctx_len + list(passage)
     if include_eos:
         seq.append(EOS_ID)
 
-    n_steps = len(seq) - ctx_len
-    nll_sum = 0.0
-    bits_sum = 0.0
-    brier_sum = 0.0
-    top1_hits = 0
-    topk_hits = 0
-
+    nll_sum = bits_sum = brier_sum = 0.0
+    top1_hits = topk_hits = 0
     for i in range(ctx_len, len(seq)):
         probs = np.asarray(prob_fn(seq[:i]), dtype=float)
         target = seq[i]
@@ -130,88 +101,89 @@ def evaluate_passage(prob_fn, passage, raw_text=None, ctx_len=1,
         topk_hits += int(is_in_top_k(probs, target, top_k))
         brier_sum += brier_score_step(probs, target)
 
-    doc_nll = nll_sum / n_steps
-    doc_bytes = len(raw_text.encode("utf-8")) if raw_text is not None else None
-    doc_bpb = (bits_sum / doc_bytes) if (bpb_valid and doc_bytes) else None
+    return len(seq) - ctx_len, nll_sum, bits_sum, top1_hits, topk_hits, brier_sum
 
+
+def _doc_averages(per_doc, bpb_valid):
+    """Average per-document metrics with equal weight per passage."""
+    doc_nll = float(np.mean([d["nll"] for d in per_doc]))
+    doc_ppls = [d["perplexity"] for d in per_doc]
     return {
-        "num_tokens": n_steps,
-        "num_bytes": doc_bytes,
         "nll": doc_nll,
-        "cross_entropy": bits_sum / n_steps,
+        "cross_entropy": float(np.mean([d["cross_entropy"] for d in per_doc])),
         "perplexity": perplexity(doc_nll),
-        "bpb": doc_bpb,
-        "top1_acc": top1_hits / n_steps,
-        "topk_acc": topk_hits / n_steps,
-        "brier": brier_sum / n_steps,
+        "perplexity_arith_mean": float(np.mean(doc_ppls)),
+        "perplexity_median": float(np.median(doc_ppls)),
+        "bpb": float(np.mean([d["bpb"] for d in per_doc])) if bpb_valid else None,
+        "top1_acc": float(np.mean([d["top1_acc"] for d in per_doc])),
+        "topk_acc": float(np.mean([d["topk_acc"] for d in per_doc])),
+        "brier": float(np.mean([d["brier"] for d in per_doc])),
     }
 
 
 def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
                       top_k=5, include_eos=True, require_bpb=False, context_len=None):
     """Compute token-level (length-weighted) and document-level (unweighted) metrics."""
-    if raw_passages is not None and len(encoded_passages) != len(raw_passages):
-        raise ValueError("encoded_passages and raw_passages must have the same length")
-    if require_bpb and raw_passages is None:
-        raise ValueError("require_bpb=True needs raw_passages")
-
-    bpb_valid = False
-    if raw_passages is not None:
-        if require_bpb:
-            verify_lossless(encoded_passages, raw_passages, vocab)
-            bpb_valid = True
-        else:
-            bpb_valid = _is_lossless(encoded_passages, raw_passages, vocab)
+    bpb_valid = is_lossless(encoded_passages, raw_passages, vocab)
+    if require_bpb and not bpb_valid:
+        raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
 
     prob_fn = make_prob_fn(model)
     if context_len is None:
         context_len = model.order - 1 if isinstance(model, NGramModel) else 1
 
-    per_doc = []
+    tot_tokens = tot_top1 = tot_topk = 0
+    tot_nll = tot_bits = tot_brier = 0.0
+    per_doc, used_raw = [], []
+
     for idx, passage in enumerate(encoded_passages):
         if not passage:
             continue
-        raw_text = raw_passages[idx] if raw_passages is not None else None
-        per_doc.append(
-            evaluate_passage(prob_fn, passage, raw_text, context_len, top_k, include_eos, bpb_valid)
+        n_steps, nll_s, bits_s, top1_h, topk_h, brier_s = _score_passage(
+            prob_fn, passage, context_len, top_k, include_eos
         )
+        tot_tokens += n_steps
+        tot_nll += nll_s
+        tot_bits += bits_s
+        tot_top1 += top1_h
+        tot_topk += topk_h
+        tot_brier += brier_s
 
-    if not per_doc:
-        raise ValueError("Need at least one non-empty passage to evaluate")
+        raw_text = raw_passages[idx] if raw_passages is not None else None
+        if raw_text is not None:
+            used_raw.append(raw_text)
+        doc_nll = nll_s / n_steps
+        per_doc.append({
+            "num_tokens": n_steps,
+            "num_bytes": len(raw_text.encode("utf-8")) if raw_text is not None else None,
+            "nll": doc_nll,
+            "cross_entropy": bits_s / n_steps,
+            "perplexity": perplexity(doc_nll),
+            "bpb": bits_per_byte(bits_s, [raw_text]) if bpb_valid else None,
+            "top1_acc": top1_h / n_steps,
+            "topk_acc": topk_h / n_steps,
+            "brier": brier_s / n_steps,
+        })
 
-    tot_tokens = sum(d["num_tokens"] for d in per_doc)
-    tot_bytes = sum(d["num_bytes"] for d in per_doc) if raw_passages is not None else None
-    tot_bits = sum(d["num_tokens"] * d["cross_entropy"] for d in per_doc)
-    token_nll = sum(d["num_tokens"] * d["nll"] for d in per_doc) / tot_tokens
-    doc_nll_mean = float(np.mean([d["nll"] for d in per_doc]))
-    doc_ppls = [d["perplexity"] for d in per_doc]
-
+    token_nll = tot_nll / tot_tokens
+    token_level = {
+        "nll": token_nll,
+        "cross_entropy": tot_bits / tot_tokens,
+        "perplexity": perplexity(token_nll),
+        "bpb": bits_per_byte(tot_bits, used_raw) if bpb_valid else None,
+        "top1_acc": tot_top1 / tot_tokens,
+        "topk_acc": tot_topk / tot_tokens,
+        "brier": tot_brier / tot_tokens,
+    }
     return {
         "num_docs": len(per_doc),
         "num_tokens": tot_tokens,
-        "total_bytes": tot_bytes,
+        "total_bytes": sum(d["num_bytes"] for d in per_doc) if raw_passages is not None else None,
+        "top_k": top_k,
         "unk_tokens": sum(t == UNK_ID for p in encoded_passages for t in p),
         "unk_docs": sum(UNK_ID in p for p in encoded_passages),
         "bpb_valid": bpb_valid,
-        "token_level": {
-            "nll": token_nll,
-            "cross_entropy": tot_bits / tot_tokens,
-            "perplexity": perplexity(token_nll),
-            "bpb": (tot_bits / tot_bytes) if bpb_valid else None,
-            "top1_acc": sum(d["num_tokens"] * d["top1_acc"] for d in per_doc) / tot_tokens,
-            "topk_acc": sum(d["num_tokens"] * d["topk_acc"] for d in per_doc) / tot_tokens,
-            "brier": sum(d["num_tokens"] * d["brier"] for d in per_doc) / tot_tokens,
-        },
-        "doc_level": {
-            "nll": doc_nll_mean,
-            "cross_entropy": float(np.mean([d["cross_entropy"] for d in per_doc])),
-            "perplexity": perplexity(doc_nll_mean),
-            "perplexity_arith_mean": float(np.mean(doc_ppls)),
-            "perplexity_median": float(np.median(doc_ppls)),
-            "bpb": float(np.mean([d["bpb"] for d in per_doc])) if bpb_valid else None,
-            "top1_acc": float(np.mean([d["top1_acc"] for d in per_doc])),
-            "topk_acc": float(np.mean([d["topk_acc"] for d in per_doc])),
-            "brier": float(np.mean([d["brier"] for d in per_doc])),
-        },
+        "token_level": token_level,
+        "doc_level": _doc_averages(per_doc, bpb_valid),
         "per_doc": per_doc,
     }
