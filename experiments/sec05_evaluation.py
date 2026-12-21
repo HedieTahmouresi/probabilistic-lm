@@ -5,8 +5,9 @@ import time
 import numpy as np
 
 from common import load_shakespeare, plt, save_csv, save_fig, save_json
+from probabilistic_lm.context_shift import compare_tf_vs_ar
 from probabilistic_lm.count_models import NGramModel
-from probabilistic_lm.evaluation import compare_tf_vs_ar, evaluate_passages
+from probabilistic_lm.evaluation import evaluate_passages
 from probabilistic_lm.softmax_bigram import SoftmaxBigramModel, bigram_count_matrix, extract_bigram_pairs
 from probabilistic_lm.tokenization import UNK_ID
 

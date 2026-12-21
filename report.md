@@ -539,7 +539,7 @@ Raw outputs (`counterexample.csv`, `comparison.csv`, `eos_length_bias.csv`, `sam
 
 ### Metric Definitions and Design Choices
 
-We implemented the Section 5 evaluation suite in `src/probabilistic_lm/evaluation.py` and evaluated all models strictly on the **validation split** (`722` passages, `104,802` raw UTF-8 bytes), keeping the `723`-passage test split untouched for final comparisons in Sections 7 and 8. A single adapter `make_prob_fn(model)` wraps `NGramModel` (padding `P(<BOS>) = 0.0`), `SoftmaxBigramModel`, and toy callables so every model produces full length-$V$ probability vectors $p_t = P(\cdot \mid h_t)$.
+We implemented the Section 5 evaluation metrics in `src/probabilistic_lm/evaluation.py` and the Teacher Forcing vs. Autoregressive context-shift diagnostics in `src/probabilistic_lm/context_shift.py`, evaluating all models strictly on the **validation split** (`722` passages, `104,802` raw UTF-8 bytes) and keeping the `723`-passage test split untouched for final comparisons in Sections 7 and 8. A single adapter `make_prob_fn(model)` wraps `NGramModel` (padding `P(<BOS>) = 0.0`), `SoftmaxBigramModel`, and toy callables so every model produces full length-$V$ probability vectors $p_t = P(\cdot \mid h_t)$.
 
 At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appended as the final target), we compute:
 - **Negative log-likelihood (nats):** $\text{NLL} = -\frac{1}{N}\sum_{t=1}^N \ln p_t(y_t)$.

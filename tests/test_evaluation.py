@@ -5,19 +5,22 @@ import unittest
 
 import numpy as np
 
+from probabilistic_lm.context_shift import (
+    compare_tf_vs_ar,
+    jensen_shannon,
+    total_variation,
+)
 from probabilistic_lm.count_models import NGramModel
 from probabilistic_lm.evaluation import (
     bits_per_byte,
     brier_score_step,
-    compare_tf_vs_ar,
     cross_entropy_from_prob,
     evaluate_passages,
-    jensen_shannon,
+    is_in_top_k,
     make_prob_fn,
     nll_from_prob,
     perplexity,
     top_k_ids,
-    total_variation,
 )
 from probabilistic_lm.softmax_bigram import (
     SoftmaxBigramModel,
@@ -54,9 +57,12 @@ class EvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(brier_score_step([1 / 3, 1 / 3, 1 / 3], 0), 2 / 3, places=12)
         self.assertAlmostEqual(brier_score_step([1.0, 0.0, 0.0], 1), 2.0, places=12)
 
-        # Tie-breaking in top_k_ids is ascending by token ID.
+        # Tie-breaking in top_k_ids and is_in_top_k is ascending by token ID.
         tied = np.array([0.1, 0.3, 0.3, 0.3])
         self.assertEqual(top_k_ids(tied, 2).tolist(), [1, 2])
+        self.assertTrue(is_in_top_k(tied, 1, 2))
+        self.assertTrue(is_in_top_k(tied, 2, 2))
+        self.assertFalse(is_in_top_k(tied, 3, 2))
 
     def test_doc_vs_token_averages_and_jensen_inequality(self):
         # Vocab indices: 0=BOS, 1=EOS, 2=UNK, 3=a, 4=b
