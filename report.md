@@ -220,11 +220,11 @@ Raw tables and figures are saved under `results/section2/`.
 
 ### Model Setup, Vocabulary Cap, and Loss Equations
 
-We implemented a trainable bigram model in `src/probabilistic_lm/softmax_bigram.py` (`SoftmaxBigramModel`) parameterized by a dense $V \times V$ logit matrix $W$, where row $i$ holds the unnormalized scores for the next token after context $i$. Unlike Section 2's count model, which dropped `<BOS>` from the output set, we keep all $V$ token IDs (including `<BOS>` at ID `0`) in both rows and columns of $W$ to match standard neural language models. Training simply drives the `<BOS>` column logits negative because `<BOS>` never appears as a target; if generation later needs to forbid `<BOS>`, decoding can mask its logit to $-\infty$ rather than changing the matrix shape.
+I implemented a trainable bigram model in `src/probabilistic_lm/softmax_bigram.py` (`SoftmaxBigramModel`) parameterized by a dense $V \times V$ logit matrix $W$, where row $i$ holds the unnormalized scores for the next token after context $i$. Unlike Section 2's count model, which dropped `<BOS>` from the output set, this model keeps all $V$ token IDs (including `<BOS>` at ID 0) in both rows and columns of $W$ to match standard neural language models. Training drives the `<BOS>` column logits negative because `<BOS>` never appears as a target; when generation needs to forbid `<BOS>`, decoding masks its logit to $-\infty$ rather than changing the matrix shape.
 
-For the **character** model, we kept the full training vocabulary (`V = 68`: 65 source characters plus `<BOS>`, `<EOS>`, `<UNK>`, with `0.00%` `<UNK>` rate on both train and validation, `933,960` training pairs and `105,524` validation pairs). For the **word** model, a full $12{,}897 \times 12{,}897$ float64 matrix would occupy 1.3 GB before gradients, so we capped the vocabulary to the top `1,000` training tokens (`V = 1,003`, `7.7 MB`, `384,754` training pairs, `43,946` validation pairs) and mapped all remaining words to `<UNK>`. That cap gives a `9.52%` `<UNK>` rate on training tokens (`9.37%` of bigram targets including `<EOS>`) and `11.01%` on validation tokens (`10.83%` of targets). Because collapsing rare words into one `<UNK>` token makes prediction easier than choosing among 12,894 distinct words, the capped word NLL below is **not** directly comparable to Section 2's full-vocabulary word models.
+For the character model, I kept the full training vocabulary ($V = 68$: 65 source characters plus `<BOS>`, `<EOS>`, `<UNK>`, with 0.00% `<UNK>` rate on both train and validation, 933,960 training pairs and 105,524 validation pairs). For the word model, a full $12{,}897 \times 12{,}897$ float64 matrix would occupy 1.3 GB before gradients, so I capped the vocabulary to the top 1,000 training tokens ($V = 1{,}003$, 7.7 MB, 384,754 training pairs, 43,946 validation pairs) and mapped all remaining words to `<UNK>`. That cap gives a 9.52% `<UNK>` rate on training tokens (9.37% of bigram targets including `<EOS>`) and 11.01% on validation tokens (10.83% of targets). Because collapsing rare words into one `<UNK>` token makes prediction easier than choosing among 12,894 distinct words, the capped word NLL below is not directly comparable to Section 2's full-vocabulary word models.
 
-Given logits $z = W_{x,:}$ and temperature $T > 0$, we compute numerically stable Softmax and log-Softmax by subtracting the row maximum $m = \max_k (z_k / T)$ before exponentiating:
+Given logits $z = W_{x,:}$ and temperature $T > 0$, numerically stable Softmax and log-Softmax subtract the row maximum $m = \max_k (z_k / T)$ before exponentiating:
 
 $$\text{softmax}\!\left(\frac{z}{T}\right)_j = \frac{\exp(z_j / T - m)}{\sum_{k=1}^{V} \exp(z_k / T - m)}$$
 
@@ -232,52 +232,48 @@ For $N$ bigram pairs $\{(x_n, y_n)\}_{n=1}^N$ and label smoothing $\varepsilon \
 
 $$\mathcal{L}_\varepsilon(W) = -\frac{1}{N}\sum_{n=1}^{N}\sum_{j=1}^{V} q_n(j)\log P_W(j \mid x_n), \qquad \frac{\partial \mathcal{L}_\varepsilon}{\partial W_{i,j}} = \frac{1}{N}\sum_{n:\,x_n = i}\big(P_W(j \mid i) - q_n(j)\big)$$
 
-Mini-batch SGD uses this pair-level form directly via `loss_and_grad(x, y)`. Because a bigram model depends only on the single previous token, summing over all $N$ pairs is algebraically identical to aggregating the data once into the $V \times V$ count matrix $C$, where row $i$ has total $c_i = \sum_j C_{i,j}$:
+`loss_and_grad(x, y)` computes this full $V \times V$ pair-level gradient directly for gradient checking and unit tests. Inside `fit_sgd`, mini-batch updates apply the exact same formula in place to only the active rows in each batch via `np.add.at`, avoiding a full $V \times V$ gradient allocation on every mini-batch. Because a bigram model depends only on the single previous token, summing over all $N$ pairs is also algebraically identical to aggregating the training set once into the $V \times V$ count matrix $C$, where row $i$ has total $c_i = \sum_j C_{i,j}$:
 
 $$\frac{\partial \mathcal{L}_\varepsilon}{\partial W_{i,j}} = \frac{c_i P_W(j \mid i) - \tilde{C}_{i,j}}{N}, \qquad \tilde{C}_{i,j} = (1 - \varepsilon)C_{i,j} + \frac{\varepsilon}{V}c_i$$
 
-Unit tests verify that both forms agree to within `1e-12`. We use the count-matrix form (`loss_and_grad_from_counts`) to run fast exact full-batch gradient descent. Setting the gradient to zero immediately explains the MLE connection: for $\varepsilon = 0$, $c_i P_W(j \mid i) = C_{i,j}$, so $P_W(j \mid i) = C_{i,j} / c_i = \hat{P}_{\text{MLE}}(j \mid i)$ on every seen context.
-
----
+Unit tests verify that both forms agree to within 1e-12. `fit_gd` uses `loss_and_grad_from_counts` to run exact full-batch gradient descent. Setting the gradient to zero explains the MLE connection directly: for $\varepsilon = 0$, $c_i P_W(j \mid i) = C_{i,j}$, so $P_W(j \mid i) = C_{i,j} / c_i = \hat{P}_{\text{MLE}}(j \mid i)$ on every seen context.
 
 ### Gradient Checking and Hessian Inspection
 
-We checked the analytical gradient against central finite differences ($\frac{\mathcal{L}(W + hE_{ij}) - \mathcal{L}(W - hE_{ij})}{2h}$ with $h = 10^{-5}$):
+I checked the analytical gradient against central finite differences ($\frac{\mathcal{L}(W + hE_{ij}) - \mathcal{L}(W - hE_{ij})}{2h}$ with $h = 10^{-5}$):
 
 | Check | Entries checked | Max abs error | Max rel error |
 | --- | ---: | ---: | ---: |
-| Toy model (`V = 5`, pair-level) | 25 (all) | `2.19e-11` | `3.40e-9` |
-| Character model (`V = 68`, count matrix) | 12 (random) | `4.13e-11` | `1.27e-3` |
+| Toy model ($V = 5$, pair-level) | 25 (all) | 2.19e-11 | 3.40e-9 |
+| Character model ($V = 68$, count matrix) | 12 (random) | 4.13e-11 | 1.27e-3 |
 
-The slightly higher relative error on one character entry comes from dividing `~4e-11` finite-difference noise by a very small gradient magnitude on a low-frequency coordinate; absolute agreement is `4e-11` on both checks.
+The larger relative error on one character entry comes from dividing roughly 4e-11 finite-difference noise by a very small gradient magnitude on a low-frequency coordinate; absolute agreement is around 4e-11 on both checks.
 
 Because each context row $W_{i,:}$ only interacts with pairs starting at $i$, the full $V^2 \times V^2$ Hessian is block-diagonal with one $V \times V$ block per row:
 
 $$H^{(i)} = \frac{\partial^2 \mathcal{L}}{\partial W_{i,:}^2} = \frac{c_i}{N}\big(\operatorname{diag}(p_i) - p_i p_i^\top\big)$$
 
-Since $\operatorname{diag}(p_i) - p_i p_i^\top$ is the covariance matrix of a categorical random variable, every block is symmetric and positive semi-definite ($H^{(i)} \succeq 0$), making $\mathcal{L}(W)$ convex. Each block also satisfies $H^{(i)}\mathbf{1} = 0$ because adding a constant to a row leaves Softmax unchanged. On a random `V = 5` toy model (`25 × 25` Hessian), $\lambda_{\min} = -8.67 \times 10^{-18}$ (zero up to floating-point rounding), $\lambda_{\max} = 0.0641$, and exactly `5` eigenvalues are zero (one per row).
+Since $\operatorname{diag}(p_i) - p_i p_i^\top$ is the covariance matrix of a categorical random variable, every block is symmetric and positive semi-definite ($H^{(i)} \succeq 0$), making $\mathcal{L}(W)$ convex. Each block also satisfies $H^{(i)}\mathbf{1} = 0$ because adding a constant to a row leaves Softmax unchanged. On a random $V = 5$ toy model (25 × 25 Hessian), $\lambda_{\min} = -8.67 \times 10^{-18}$ (zero up to floating-point rounding), $\lambda_{\max} = 0.0641$, and 5 eigenvalues are zero (one per row).
 
 Inspecting three character context rows after 1,000 GD steps shows how uneven the curvature is across frequencies:
 
 | Context group | Token | Count $c_i$ | Weight $c_i / N$ | $\lambda_{\max}$ (trained) | Worst-case bound $\frac{c_i}{2N}$ | Safe row LR $< \frac{4N}{c_i}$ | Non-zero condition ratio |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Frequent | `' '` | 141,628 | 0.1516 | `1.97e-2` | `7.58e-2` | 26.38 | 594.1 |
-| Medium | `'O'` | 4,141 | 0.0044 | `6.22e-4` | `2.22e-3` | 902.16 | 43.7 |
-| Rare | `'$'` | 1 | `1.07e-6` | `1.61e-8` | `5.35e-7` | 3,735,840 | 1.02 |
+| Frequent | `' '` | 141,628 | 0.1516 | 1.97e-2 | 7.58e-2 | 26.38 | 594.1 |
+| Medium | `'O'` | 4,141 | 0.0044 | 6.22e-4 | 2.22e-3 | 902.16 | 43.7 |
+| Rare | `'$'` | 1 | 1.07e-6 | 1.61e-8 | 5.35e-7 | 3,735,840 | 1.02 |
 
 ![Character row-Hessian spectra by context frequency](results/section3/hessian_spectrum.png)
 
 - **Hypothesis:** Every Hessian block should be positive semi-definite with a zero eigenvalue from shift invariance, and its curvature should scale directly with the context frequency $c_i / N$.
 - **Theoretical expectation:** For any probability vector $p$, $\lambda_{\max}(\operatorname{diag}(p) - pp^\top) \le \frac{1}{2}$, so $\lambda_{\max}(H^{(i)}) \le \frac{c_i}{2N}$. Full-batch GD with a single global learning rate $\eta$ must satisfy $\eta < 2 / \lambda_{\max}$ across the most frequent context to avoid diverging.
-- **Empirical result:** Every eigenvalue is non-negative up to floating-point noise, the `V = 5` model has exactly `5` zero eigenvalues, and across character contexts $\lambda_{\max}$ spans six orders of magnitude from `1.97e-2` (`' '`) down to `1.61e-8` (`'$'`). That gives global curvature bounds of $\eta < 26.38$ for character (`max c_i/N = 0.1516`) and $\eta < 10.87$ for capped word (`max c_i/N = 0.3680`, where `' '` dominates even more).
-- **Why exact $\lambda_{\max}$ is below the bound:** At initialization ($W = 0$), every probability is $1/V$, so the non-zero eigenvalues are all $(c_i/N)/V$ (for `' '`, `2.23e-3`). As training sharpens $p_i$, $\lambda_{\max}$ rises toward $\max_j p_{ij}(c_i/N)$, reaching `1.97e-2`, still well below the worst-case `7.58e-2`.
-- **NLP takeaway:** Dividing the loss by $N$ makes the curvature of each token row proportional to how often that token appears. Under plain full-batch GD, one global step size safe for `' '` moves rare tokens orders of magnitude slower, which is why real NLP training uses mini-batch updates or per-parameter adaptive learning rates like Adam.
-
----
+- **Empirical result:** Every eigenvalue is non-negative up to floating-point noise, the $V = 5$ model has 5 zero eigenvalues, and across character contexts $\lambda_{\max}$ spans six orders of magnitude from 1.97e-2 (`' '`) down to 1.61e-8 (`'$'`). That gives global curvature bounds of $\eta < 26.38$ for character ($\max c_i / N = 0.1516$) and $\eta < 10.87$ for capped word ($\max c_i / N = 0.3680$, where `' '` accounts for an even larger share of pairs).
+- **Why exact $\lambda_{\max}$ is below the bound:** At initialization ($W = 0$), every probability is $1/V$, so the non-zero eigenvalues all equal $\frac{c_i}{NV}$ (2.23e-3 for `' '`). As training concentrates mass onto a subset of likely next tokens, curvature rises from $\frac{c_i}{NV}$ toward the upper bound $\frac{c_i}{2N}$ (which is attained only at a 50/50 split between two tokens). For `' '`, mass stays spread across several common word-initial letters, so $\lambda_{\max}$ reaches 1.97e-2 instead of 7.58e-2. If a row sharpens all the way toward a deterministic one-hot distribution ($p_{(1)} \to 1$), curvature drops back toward 0 because $\operatorname{tr}(\operatorname{diag}(p_i) - p_i p_i^\top) = 1 - \sum_j p_{ij}^2 \to 0$.
+- **NLP takeaway:** Dividing the loss by $N$ makes each token row's curvature proportional to how often that token appears. Under plain full-batch GD, a single step size safe for `' '` moves rare tokens orders of magnitude slower, which is why real NLP training uses mini-batch updates or per-parameter adaptive learning rates like Adam.
 
 ### Full-Batch GD vs. Mini-Batch SGD
 
-Guided by the Hessian bounds, we trained full-batch GD with `lr = 20.0` (1,000 steps, `0.36s`) on character and `lr = 8.0` (400 steps, `13.23s`) on capped word. We compared those runs against mini-batch SGD (`SEED = 42`) with batch sizes `64`, `512`, and `4096`:
+Guided by the Hessian bounds, I trained full-batch GD with `lr = 20.0` (1,000 steps, 0.79s) on character and `lr = 8.0` (400 steps, 24.27s) on capped word, then compared those runs against mini-batch SGD (`SEED = 42`) at batch sizes 64, 512, and 4,096 (all runtimes are saved in `results/section3/summary.json`):
 
 | Tokenizer | Optimizer | Batch size | LR | Passes (epochs/steps) | Optimizer updates | Final train NLL | Final val NLL |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -292,24 +288,22 @@ Guided by the Hessian bounds, we trained full-batch GD with `lr = 20.0` (1,000 s
 
 ![Validation NLL across passes over the training data for GD vs. SGD](results/section3/gd_vs_sgd.png)
 
-- **Hypothesis:** Full-batch GD should decrease loss smoothly and monotonically, while mini-batch SGD should make much faster progress per epoch over the data, with smaller batches performing more updates per epoch.
-- **Theoretical expectation:** Because the objective is convex and each GD step uses $\eta < 2 / \lambda_{\max}$, full-batch GD is guaranteed to decrease training loss monotonically. Mini-batch SGD makes noisy unbiased steps, trading gradient variance for $N / B$ parameter updates per pass over the corpus.
-- **Empirical result:** On character data, just 5 epochs of SGD at `B = 64` (`72,970` updates) reaches `val NLL = 2.4969`, beating 1,000 steps of full-batch GD (`2.5150`). On capped word data the gap is far larger: 3 epochs of SGD at `B = 64` (`18,036` updates) reaches `val NLL = 2.9964`, beating 400 steps of full-batch GD (`3.6120`) by more than `0.61` nats.
-- **Why word validation NLL is lower than training NLL:** In all four word runs, validation NLL is roughly `0.15`–`0.21` nats lower than training NLL (`3.6120` vs. `3.8237` for GD). That happens because `83.4%` of validation pairs have frequent contexts (`count > 500`) compared to `80.8%` in training, largely because `<UNK>` makes up `10.8%` of validation contexts versus `9.4%` in training. Those frequent contexts converged much closer to MLE than the rare contexts that appear more often in training.
-- **NLP takeaway:** On skewed language data where a handful of tokens dominate the Hessian, doing many cheap mini-batch updates per epoch beats waiting for exact full-corpus gradients, even on a simple convex model.
-
----
+- **Hypothesis:** Full-batch GD should decrease loss smoothly and monotonically, while mini-batch SGD should make much faster progress per epoch over the data, with smaller batches taking more updates per epoch.
+- **Theoretical expectation:** Because the objective is convex and each GD step satisfies $\eta < 2 / \lambda_{\max}$, full-batch GD decreases training loss monotonically. Mini-batch SGD makes unbiased but noisy updates, trading gradient variance for $N / B$ parameter updates per pass; with a constant learning rate $\eta$, it settles in an $O(\eta \sigma^2)$ noise neighborhood around the optimum (where $\sigma^2$ is the stochastic gradient variance), whereas exact convergence requires a decaying step-size schedule ($\sum_t \eta_t = \infty$ and $\sum_t \eta_t^2 < \infty$).
+- **Empirical result:** On character data, 5 epochs of SGD at $B = 64$ (72,970 updates) reach val NLL 2.4969, beating 1,000 steps of full-batch GD (2.5150). On capped word data the gap is much larger: 3 epochs of SGD at $B = 64$ (18,036 updates) reach val NLL 2.9964, beating 400 steps of full-batch GD (3.6120) by more than 0.61 nats.
+- **Why word validation NLL is lower than training NLL:** In all four word runs, validation NLL is 0.15–0.21 nats lower than training NLL (3.6120 vs. 3.8237 for GD). That happens because 83.4% of validation pairs have frequent contexts ($\text{count} > 500$) compared to 80.8% in training, mostly because `<UNK>` makes up 10.8% of validation contexts versus 9.4% in training. Those frequent contexts converged much closer to MLE than the rare contexts that appear more often in training.
+- **NLP takeaway:** On skewed language data where a handful of tokens dominate the Hessian, doing many cheap mini-batch updates per epoch beats waiting for exact full-corpus gradients, even on a convex model.
 
 ### Comparison with Empirical MLE and Zero-Probability Behavior
 
-After full-batch GD, we compared the learned Softmax bigram distribution against the exact empirical bigram MLE $\hat{P}_{\text{MLE}}$:
+After full-batch GD, I compared the learned Softmax bigram distribution against the exact empirical bigram MLE $\hat{P}_{\text{MLE}}$:
 
 | Tokenizer | MLE train NLL | GD train NLL | Gap | MLE val zero rate | GD val NLL | Mean prob on zero pairs | Min prob on zero pairs | Max $|W_{i,j}|$ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Character | 2.4458 | 2.4823 | 0.0365 | 0.14% | 2.5150 | `4.22e-3` | `1.81e-4` | 8.01 |
-| Word (cap 1,000) | 2.5391 | 3.8237 | 1.2846 | 0.38% | 3.6120 | `9.70e-4` | `2.45e-5` | 10.53 |
+| Character | 2.4458 | 2.4823 | 0.0365 | 0.14% | 2.5150 | 4.22e-3 | 1.81e-4 | 8.01 |
+| Word (cap 1,000) | 2.5391 | 3.8237 | 1.2846 | 0.38% | 3.6120 | 9.70e-4 | 2.45e-5 | 10.53 |
 
-Breaking down the gap by context frequency bucket confirms the Hessian prediction:
+Breaking down the gap by context frequency bucket matches the Hessian prediction:
 
 | Tokenizer | Context bucket | Contexts | Weighted TV distance | Weighted KL(MLE $\|$ Softmax) |
 | --- | --- | ---: | ---: | ---: |
@@ -322,17 +316,15 @@ Breaking down the gap by context frequency bucket confirms the Hessian predictio
 
 ![Weighted KL divergence between empirical MLE and GD-trained Softmax bigram](results/section3/mle_comparison.png)
 
-- **Hypothesis:** Under $\varepsilon = 0$, the learned Softmax probabilities should approach $\hat{P}_{\text{MLE}}$ fastest on frequent contexts, while keeping strictly positive probabilities on zero-count pairs after a finite number of steps.
-- **Theoretical expectation:** For any pair $(i, j)$ with $C_{i,j} = 0$, the gradient pushes $W_{i,j} \to -\infty$ asymptotically as steps $\to \infty$, so exact MLE is only attained in the limit with infinite logits. At any finite step count, $\exp(W_{i,j}) > 0$ prevents exact zeros and keeps validation NLL finite.
-- **Empirical result:** Frequent character contexts (`>10,000` occurrences) match MLE within `0.0166` weighted TV distance (`0.0173` nats KL), while rare character contexts (`1–1,000`) remain `0.5180` TV (`0.8638` nats) away. On capped word data, the `514` rare contexts (`1–50`) and `429` medium contexts (`51–500`) have barely moved from uniform (`TV ≈ 0.99`), whereas the `59` frequent contexts dropped to `TV = 0.1886` (`KL = 0.3513`). MLE gets `NLL = inf` on validation due to `0.14%` (char) and `0.38%` (word) unseen pairs, while finite-step GD assigns positive probability everywhere (minimum `1.81e-4` char, `2.45e-5` word).
-- **Why they differ:** Two things separate finite-step GD from MLE. First, uneven Hessian curvature slows rare rows down by orders of magnitude. Second, zero-count transitions (including `<BOS>` as a target) have no finite optimal logit when $\varepsilon = 0$, so their logits drift slowly negative without settling.
-- **NLP takeaway:** Early stopping in gradient-based training acts as an implicit regularizer against zero probabilities. Left to run forever with no regularization or smoothing, an unregularized Softmax bigram simply reproduces the MLE overfitting failure with diverging logits.
-
----
+- **Hypothesis:** Under $\varepsilon = 0$, learned Softmax probabilities should approach $\hat{P}_{\text{MLE}}$ fastest on frequent contexts, while keeping strictly positive probabilities on zero-count pairs after a finite number of steps.
+- **Theoretical expectation:** For any pair $(i, j)$ with $C_{i,j} = 0$, the gradient pushes $W_{i,j} \to -\infty$ as steps $\to \infty$, so exact MLE is only attained in the limit with infinite logits. At any finite step count, $\exp(W_{i,j}) > 0$ prevents exact zeros and keeps validation NLL finite.
+- **Empirical result:** Frequent character contexts ($>10{,}000$ occurrences) match MLE within 0.0166 weighted TV distance (0.0173 nats KL), while rare character contexts (1–1,000) remain 0.5180 TV (0.8638 nats) away. On capped word data, the 514 rare contexts (1–50) and 429 medium contexts (51–500) have barely moved from uniform ($\text{TV} \approx 0.99$), whereas the 59 frequent contexts dropped to $\text{TV} = 0.1886$ ($\text{KL} = 0.3513$). MLE gets $\text{NLL} = \infty$ on validation due to 0.14% (char) and 0.38% (word) unseen pairs, while finite-step GD assigns positive probability everywhere (minimum 1.81e-4 char, 2.45e-5 word).
+- **Why they differ:** Two factors separate finite-step GD from MLE. Uneven Hessian curvature slows rare rows down by orders of magnitude, and zero-count transitions (including `<BOS>` as a target) have no finite optimal logit when $\varepsilon = 0$, so their logits drift slowly negative without settling.
+- **NLP takeaway:** Stopping gradient-based training after a finite budget acts as an implicit regularizer against zero probabilities. Left to run forever with no regularization or smoothing, an unregularized Softmax bigram reproduces MLE's zero-probability failure with diverging logits.
 
 ### Temperature Scaling
 
-We evaluated the GD-trained character and capped word models across temperatures $T \in [0.25, 3.0]$ on validation NLL and mean predictive entropy (in nats):
+I evaluated the GD-trained character and capped word models across temperatures $T \in [0.25, 3.0]$ on validation NLL and mean predictive entropy (in nats):
 
 ![Validation NLL and predictive entropy vs. temperature](results/section3/temperature_scaling.png)
 
@@ -342,39 +334,35 @@ We evaluated the GD-trained character and capped word models across temperatures
 | Word (cap 1,000) | 7.3269 (0.920) | **3.5594** (3.823) | 3.6120 (4.338) | 4.1898 (6.119) | 5.4400 (6.862) | **0.9** |
 
 - **Hypothesis:** Temperature scaling reshapes confidence monotonically (smaller $T$ lowers entropy, larger $T$ raises it), and a well-converged model trained with proper cross-entropy should peak near $T = 1.0$.
-- **Theoretical expectation:** As $T \to 0$, Softmax approaches a point mass on the argmax (entropy $\to 0$, with very large NLL on wrong guesses). As $T \to \infty$, it approaches uniform $1/V$ (entropy $\to \log V$, `4.22` nats for char and `6.91` nats for word).
-- **Empirical result:** Mean entropy rises monotonically toward $\log V$ on both models. For character, $T^* = 1.0$ achieves the lowest validation NLL (`2.5150`). For the under-trained word GD model, slightly sharpening logits to $T^* = 0.9$ lowers validation NLL from `3.6120` to `3.5594` (perplexity `37.04` $\to$ `35.14`).
-- **Why they differ:** The character model is close to converged on almost all validation mass, so its probabilities are already calibrated at $T = 1.0$. The 400-step word GD model is still under-confident because many rows have not drifted far enough from uniform initialization, so $T = 0.9$ compensates for under-training by pushing those rows away from uniform.
-- **NLP takeaway:** Post-hoc temperature scaling is a single scalar parameter that fixes global over- or under-confidence without retraining. In Section 4, the same parameter controls diversity vs. conservatism during sampling.
-
----
+- **Theoretical expectation:** As $T \to 0$, Softmax approaches a point mass on the argmax (entropy $\to 0$, with very large NLL on wrong guesses). As $T \to \infty$, it approaches uniform $1/V$ (entropy $\to \log V$, 4.22 nats for char and 6.91 nats for word).
+- **Empirical result:** Mean entropy rises monotonically toward $\log V$ on both models. For character, $T^* = 1.0$ achieves the lowest validation NLL (2.5150). For the under-trained word GD model, slightly sharpening logits to $T^* = 0.9$ lowers validation NLL from 3.6120 to 3.5594 (perplexity 37.04 $\to$ 35.14).
+- **Why they differ:** The character model is close to converged on almost all validation mass, so its probabilities are already calibrated at $T = 1.0$. The 400-step word GD model is still under-confident because many rows have not moved far enough from uniform initialization, so $T = 0.9$ compensates for under-training by pushing those rows away from uniform.
+- **NLP takeaway:** Post-hoc temperature scaling adjusts global over- or under-confidence with a single scalar and no retraining. In Section 4, the same parameter trades off diversity against conservatism during sampling.
 
 ### Label Smoothing
 
-We retrained both models under identical GD budgets while varying label smoothing $\varepsilon \in \{0.0, 0.01, 0.05, 0.1, 0.2\}$, always evaluating **unsmoothed** cross-entropy on validation:
+I retrained both models under identical GD budgets while varying label smoothing $\varepsilon \in \{0.0, 0.01, 0.05, 0.1, 0.2\}$, always evaluating unsmoothed cross-entropy on validation:
 
 | Tokenizer | $\varepsilon$ | Smoothed train loss | Unsmoothed train NLL | Unsmoothed val NLL | Val PPL | Max $|W_{i,j}|$ | Min prob (seen rows) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Character | 0.00 | 2.4823 | 2.4823 | 2.5150 | 12.37 | 8.01 | `1.81e-4` |
-| Character | 0.01 | 2.5217 | 2.4852 | 2.5174 | 12.40 | 7.67 | `2.92e-4` |
-| Character | 0.05 | 2.6655 | 2.5017 | 2.5325 | 12.59 | 6.72 | `7.66e-4` |
-| Character | 0.10 | 2.8244 | 2.5296 | 2.5590 | 12.92 | 6.06 | `1.47e-3` |
-| Character | 0.20 | 3.0993 | 2.5989 | 2.6259 | 13.82 | 5.29 | `2.94e-3` |
-| Word | 0.00 | 3.8237 | 3.8237 | 3.6120 | 37.04 | 10.53 | `2.45e-5` |
-| Word | 0.01 | 3.8718 | 3.8300 | 3.6187 | 37.29 | 10.33 | `3.10e-5` |
-| Word | 0.05 | 4.0582 | 3.8575 | 3.6482 | 38.41 | 9.67 | `5.90e-5` |
-| Word | 0.10 | 4.2809 | 3.8966 | 3.6902 | 40.05 | 9.07 | `1.03e-4` |
-| Word | 0.20 | 4.6997 | 3.9886 | 3.7889 | 44.21 | 8.29 | `2.00e-4` |
+| Character | 0.00 | 2.4823 | 2.4823 | 2.5150 | 12.37 | 8.01 | 1.81e-4 |
+| Character | 0.01 | 2.5217 | 2.4852 | 2.5174 | 12.40 | 7.67 | 2.92e-4 |
+| Character | 0.05 | 2.6655 | 2.5017 | 2.5325 | 12.59 | 6.72 | 7.66e-4 |
+| Character | 0.10 | 2.8244 | 2.5296 | 2.5590 | 12.92 | 6.06 | 1.47e-3 |
+| Character | 0.20 | 3.0993 | 2.5989 | 2.6259 | 13.82 | 5.29 | 2.94e-3 |
+| Word | 0.00 | 3.8237 | 3.8237 | 3.6120 | 37.04 | 10.53 | 2.45e-5 |
+| Word | 0.01 | 3.8718 | 3.8300 | 3.6187 | 37.29 | 10.33 | 3.10e-5 |
+| Word | 0.05 | 4.0582 | 3.8575 | 3.6482 | 38.41 | 9.67 | 5.90e-5 |
+| Word | 0.10 | 4.2809 | 3.8966 | 3.6902 | 40.05 | 9.07 | 1.03e-4 |
+| Word | 0.20 | 4.6997 | 3.9886 | 3.7889 | 44.21 | 8.29 | 2.00e-4 |
 
 ![Unsmoothed validation NLL and max logit magnitude vs. label smoothing](results/section3/label_smoothing.png)
 
-- **Hypothesis:** Label smoothing should keep logits bounded and lift the minimum predicted probability floor, while trading off a small amount of unsmoothed validation NLL if the baseline model is not overfitting.
+- **Hypothesis:** Label smoothing should keep logits bounded and lift the minimum predicted probability floor, while costing a small amount of unsmoothed validation NLL if the baseline model is not overfitting.
 - **Theoretical expectation:** With $\varepsilon > 0$, the exact optimum is $(1 - \varepsilon)\hat{P}_{\text{MLE}} + \frac{\varepsilon}{V}$, which is strictly positive everywhere (at least $\varepsilon / V$ on every entry). That gives a unique finite optimum up to row-wise shifts, preventing logits from diverging to $\pm\infty$.
-- **Empirical result:** On both models, increasing $\varepsilon$ from `0.00` to `0.20` monotonically shrinks `max |W|` (`8.01 → 5.29` char; `10.53 → 8.29` word) and raises the minimum probability on seen rows by roughly an order of magnitude (`1.81e-4 → 2.94e-3` char; `2.45e-5 → 2.00e-4` word). Unsmoothed validation NLL increases monotonically with $\varepsilon$ (`2.5150 → 2.6259` char; `3.6120 → 3.7889` word).
-- **Why validation NLL rises instead of falling:** Unlike large neural networks that memorize noisy training targets, a bigram model trained with finite-step GD on hundreds of thousands of pairs is not overconfident. Unseen-pair rates are already tiny (`0.14%` char, `0.38%` capped word), so pulling probability mass uniformly toward all $V$ tokens (including `<BOS>` and impossible character combinations) costs more likelihood on common transitions than it saves on rare ones.
+- **Empirical result:** On both models, raising $\varepsilon$ from 0.00 to 0.20 monotonically shrinks $\max |W_{i,j}|$ (8.01 $\to$ 5.29 char; 10.53 $\to$ 8.29 word) and raises the minimum probability on seen rows by roughly an order of magnitude (1.81e-4 $\to$ 2.94e-3 char; 2.45e-5 $\to$ 2.00e-4 word). Unsmoothed validation NLL increases monotonically with $\varepsilon$ (2.5150 $\to$ 2.6259 char; 3.6120 $\to$ 3.7889 word).
+- **Why validation NLL rises instead of falling:** Unlike large neural networks that memorize noisy training targets, a bigram model trained with finite-step GD on hundreds of thousands of pairs is not overconfident. Unseen-pair rates are already tiny (0.14% char, 0.38% capped word), so pulling probability mass uniformly toward all $V$ tokens (including `<BOS>` and impossible character combinations) costs more likelihood on common transitions than it saves on rare ones.
 - **NLP takeaway:** Label smoothing guarantees bounded logits and non-zero probabilities (like a uniform interpolation term over the vocabulary), but it helps generalization mainly when a model would otherwise overfit its training targets.
-
----
 
 ### Reproducing Section 3
 

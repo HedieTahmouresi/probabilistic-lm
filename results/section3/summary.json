@@ -7,14 +7,18 @@
       "train_pairs": 933960,
       "val_pairs": 105524,
       "train_unk_rate": 0.0,
-      "val_unk_rate": 0.0
+      "val_unk_rate": 0.0,
+      "train_target_unk_rate": 0.0,
+      "val_target_unk_rate": 0.0
     },
     "word": {
       "vocab_size": 1003,
       "train_pairs": 384754,
       "val_pairs": 43946,
       "train_unk_rate": 0.09517727988769767,
-      "val_unk_rate": 0.11014714047751249
+      "val_unk_rate": 0.11014714047751249,
+      "train_target_unk_rate": 0.0937482131439829,
+      "val_target_unk_rate": 0.10833750511991991
     }
   },
   "gradient_check": {
@@ -23,6 +27,20 @@
     "char_v68_checked_coords": 12,
     "char_v68_max_abs_err": 4.131909651200532e-11,
     "char_v68_max_rel_err": 0.001272930101916369
+  },
+  "hessian_global_bounds": {
+    "character": {
+      "max_token": "' '",
+      "max_count": 141628,
+      "max_row_weight": 0.15164246862820677,
+      "safe_lr_bound": 26.377834891405655
+    },
+    "word": {
+      "max_token": "' '",
+      "max_count": 141597,
+      "max_row_weight": 0.36801956574850425,
+      "safe_lr_bound": 10.868987337302343
+    }
   },
   "hessian_toy_v5": {
     "vocab_size": 5,
@@ -76,6 +94,96 @@
       "nonzero_cond_ratio": 1.0213166137809264
     }
   ],
+  "optimization_runs": [
+    {
+      "tokenizer": "character",
+      "optimizer": "full_batch_gd",
+      "batch_size": 933960,
+      "lr": 20.0,
+      "passes": 1000,
+      "updates": 1000,
+      "final_train_nll": 2.4823204938942687,
+      "final_val_nll": 2.514992284770343,
+      "elapsed_sec": 0.7875516259991855
+    },
+    {
+      "tokenizer": "character",
+      "optimizer": "sgd_b64",
+      "batch_size": 64,
+      "lr": 1.0,
+      "passes": 5,
+      "updates": 72970,
+      "final_train_nll": 2.459089432274798,
+      "final_val_nll": 2.4969416132163826,
+      "elapsed_sec": 13.579458231000899
+    },
+    {
+      "tokenizer": "character",
+      "optimizer": "sgd_b512",
+      "batch_size": 512,
+      "lr": 4.0,
+      "passes": 5,
+      "updates": 9125,
+      "final_train_nll": 2.4678385622993058,
+      "final_val_nll": 2.5039015282741284,
+      "elapsed_sec": 9.97133471699999
+    },
+    {
+      "tokenizer": "character",
+      "optimizer": "sgd_b4096",
+      "batch_size": 4096,
+      "lr": 12.0,
+      "passes": 5,
+      "updates": 1145,
+      "final_train_nll": 2.5005372435641817,
+      "final_val_nll": 2.532529504708048,
+      "elapsed_sec": 12.456073045999801
+    },
+    {
+      "tokenizer": "word",
+      "optimizer": "full_batch_gd",
+      "batch_size": 384754,
+      "lr": 8.0,
+      "passes": 400,
+      "updates": 400,
+      "final_train_nll": 3.8237357002662278,
+      "final_val_nll": 3.6119985508435377,
+      "elapsed_sec": 24.27273748100015
+    },
+    {
+      "tokenizer": "word",
+      "optimizer": "sgd_b64",
+      "batch_size": 64,
+      "lr": 1.0,
+      "passes": 3,
+      "updates": 18036,
+      "final_train_nll": 3.150976934903057,
+      "final_val_nll": 2.9964005672133793,
+      "elapsed_sec": 38.71020390400008
+    },
+    {
+      "tokenizer": "word",
+      "optimizer": "sgd_b512",
+      "batch_size": 512,
+      "lr": 4.0,
+      "passes": 3,
+      "updates": 2256,
+      "final_train_nll": 3.3952807060341494,
+      "final_val_nll": 3.2066338068301175,
+      "elapsed_sec": 58.899606684999526
+    },
+    {
+      "tokenizer": "word",
+      "optimizer": "sgd_b4096",
+      "batch_size": 4096,
+      "lr": 8.0,
+      "passes": 3,
+      "updates": 282,
+      "final_train_nll": 3.9921975231045517,
+      "final_val_nll": 3.7837806683372963,
+      "elapsed_sec": 58.83197277799991
+    }
+  ],
   "mle_comparison": {
     "character": {
       "mle_train_nll": 2.4458070774263563,
@@ -84,6 +192,8 @@
       "mle_val_nll": "inf",
       "mle_val_zero_rate": 0.001402524544179523,
       "softmax_val_nll": 2.514992284770343,
+      "frequent_train_pair_share": 0.8507944665724442,
+      "frequent_val_pair_share": 0.845854971380918,
       "mean_prob_on_zero_pairs": 0.004218705747560909,
       "max_prob_on_zero_pairs": 0.014701203552725866,
       "min_prob_on_zero_pairs": 0.0001814049240103318,
@@ -96,6 +206,8 @@
       "mle_val_nll": "inf",
       "mle_val_zero_rate": 0.003822873526600828,
       "softmax_val_nll": 3.6119985508435377,
+      "frequent_train_pair_share": 0.8084230443348217,
+      "frequent_val_pair_share": 0.8341373503845628,
       "mean_prob_on_zero_pairs": 0.0009697995727809508,
       "max_prob_on_zero_pairs": 0.000996832447363566,
       "min_prob_on_zero_pairs": 2.4477182783700627e-05,

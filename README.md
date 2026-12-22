@@ -54,4 +54,10 @@ Section 2 (18-combination n-gram comparison, prior & data-size sweeps, rare toke
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec02_ngrams.py
 ```
 
-Outputs are saved under `results/section1/` and `results/section2/`.
+Section 3 (trainable Softmax bigram, gradient checking, Hessian inspection, GD vs. mini-batch SGD, MLE comparison, temperature scaling, and label smoothing):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec03_softmax_bigram.py
+```
+
+Outputs are saved under `results/section1/`, `results/section2/`, and `results/section3/`.

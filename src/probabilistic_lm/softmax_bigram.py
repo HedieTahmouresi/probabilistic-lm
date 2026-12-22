@@ -101,10 +101,20 @@ class SoftmaxBigramModel:
     def fit_gd(self, counts, lr, num_steps, label_smoothing=0.0, val_pairs=None, record_every=1):
         """Run full-batch gradient descent using the exact bigram count matrix."""
         history = []
+        n = float(counts.sum())
         for step in range(num_steps + 1):
             loss, grad = self.loss_and_grad_from_counts(counts, label_smoothing=label_smoothing)
             if step % record_every == 0 or step == num_steps:
-                entry = {"step": step, "train_loss": loss}
+                if label_smoothing == 0.0:
+                    train_nll = loss
+                else:
+                    train_nll = float(-np.sum(counts * log_softmax(self.W)) / n)
+                entry = {
+                    "epoch": step,
+                    "steps": step,
+                    "train_loss": loss,
+                    "train_nll": train_nll,
+                }
                 if val_pairs is not None:
                     entry["val_nll"] = self.evaluate_nll(val_pairs[0], val_pairs[1])
                 history.append(entry)
@@ -118,28 +128,38 @@ class SoftmaxBigramModel:
             raise ValueError("label_smoothing must be in [0, 1)")
         rng = np.random.default_rng(seed)
         n = len(x)
-
-        def record(epoch, steps):
-            return {
-                "epoch": epoch,
-                "steps": steps,
-                "train_nll": self.evaluate_nll(x, y),
-                "val_nll": self.evaluate_nll(val_pairs[0], val_pairs[1]) if val_pairs is not None else None,
-            }
-
-        history = [record(0, 0)]
+        history = []
         total_steps = 0
-        for epoch in range(1, epochs + 1):
-            order = rng.permutation(n)
-            for start in range(0, n, batch_size):
-                idx = order[start : start + batch_size]
-                xb, yb = x[idx], y[idx]
-                p = softmax(self.W[xb])
-                q = _smoothed_targets(yb, self.vocab_size, label_smoothing)
-                # Update only active rows instead of allocating a full V x V gradient matrix.
-                np.add.at(self.W, xb, -lr * (p - q) / len(xb))
-                total_steps += 1
-            history.append(record(epoch, total_steps))
+
+        for epoch in range(epochs + 1):
+            log_p = log_softmax(self.W)
+            train_nll = float(-np.mean(log_p[x, y]))
+            if label_smoothing == 0.0:
+                train_loss = train_nll
+            else:
+                uniform_ce = float(-np.mean(log_p.mean(axis=1)[x]))
+                train_loss = (1.0 - label_smoothing) * train_nll + label_smoothing * uniform_ce
+
+            entry = {
+                "epoch": epoch,
+                "steps": total_steps,
+                "train_loss": train_loss,
+                "train_nll": train_nll,
+            }
+            if val_pairs is not None:
+                entry["val_nll"] = self.evaluate_nll(val_pairs[0], val_pairs[1])
+            history.append(entry)
+
+            if epoch < epochs:
+                order = rng.permutation(n)
+                for start in range(0, n, batch_size):
+                    idx = order[start : start + batch_size]
+                    xb, yb = x[idx], y[idx]
+                    p = softmax(self.W[xb])
+                    q = _smoothed_targets(yb, self.vocab_size, label_smoothing)
+                    # Update only active rows instead of allocating a full V x V gradient matrix.
+                    np.add.at(self.W, xb, -lr * (p - q) / len(xb))
+                    total_steps += 1
         return history
 
 

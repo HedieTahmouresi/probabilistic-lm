@@ -147,7 +147,9 @@ class SoftmaxBigramTests(unittest.TestCase):
         # Full-batch GD converges to exact empirical MLE.
         gd_model = SoftmaxBigramModel(vocab_size=4)
         history = gd_model.fit_gd(counts, lr=15.0, num_steps=400, record_every=100)
+        self.assertEqual(set(history[0].keys()), {"epoch", "steps", "train_loss", "train_nll"})
         self.assertLess(history[-1]["train_loss"], history[0]["train_loss"])
+        self.assertAlmostEqual(history[-1]["train_loss"], history[-1]["train_nll"], places=12)
         np.testing.assert_allclose(gd_model.predict_probs(), p_mle, atol=1e-4)
 
         # Mini-batch SGD decreases loss toward MLE on expanded (x, y) pairs.
@@ -163,6 +165,7 @@ class SoftmaxBigramTests(unittest.TestCase):
 
         sgd_model = SoftmaxBigramModel(vocab_size=4)
         sgd_hist = sgd_model.fit_sgd(x, y, lr=1.0, epochs=60, batch_size=8, seed=42)
+        self.assertEqual(set(sgd_hist[0].keys()), set(history[0].keys()))
         self.assertLess(sgd_hist[-1]["train_nll"], sgd_hist[0]["train_nll"])
         np.testing.assert_allclose(sgd_model.predict_probs(), p_mle, atol=0.08)
 
@@ -178,10 +181,48 @@ class SoftmaxBigramTests(unittest.TestCase):
         expected = (1.0 - eps) * p_mle + eps / v
 
         model = SoftmaxBigramModel(vocab_size=v)
-        model.fit_gd(counts, lr=10.0, num_steps=500, label_smoothing=eps)
+        gd_hist = model.fit_gd(counts, lr=10.0, num_steps=500, label_smoothing=eps, record_every=500)
         np.testing.assert_allclose(model.predict_probs(), expected, atol=1e-4)
         self.assertTrue(np.all(np.isfinite(model.W)))
         self.assertLess(np.max(np.abs(model.W)), 10.0)
+        self.assertNotAlmostEqual(gd_hist[-1]["train_loss"], gd_hist[-1]["train_nll"], places=3)
+
+        # Check SGD smoothed train_loss matches loss_and_grad directly.
+        x = np.array([0, 0, 1, 1, 2, 2], dtype=np.int64)
+        y = np.array([0, 0, 1, 2, 0, 2], dtype=np.int64)
+        sgd_model = SoftmaxBigramModel(vocab_size=v)
+        sgd_hist = sgd_model.fit_sgd(x, y, lr=0.5, epochs=3, batch_size=3, seed=42, label_smoothing=eps)
+        expected_loss, _ = sgd_model.loss_and_grad(x, y, label_smoothing=eps)
+        self.assertAlmostEqual(sgd_hist[-1]["train_loss"], expected_loss, places=12)
+
+    def test_unseen_context_row_behavior(self):
+        # Context row 2 never occurs as a left token (row_total == 0).
+        counts = np.array([
+            [3.0, 1.0, 0.0, 0.0],
+            [0.0, 2.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 3.0],
+        ])
+        v = 4
+
+        p_mle, seen_mask = mle_transition_matrix(counts)
+        self.assertFalse(seen_mask[2])
+        self.assertTrue(all(seen_mask[[0, 1, 3]]))
+        np.testing.assert_array_equal(p_mle[2], np.zeros(v))
+
+        model = SoftmaxBigramModel(vocab_size=v)
+        for eps in (0.0, 0.1):
+            _, grad = model.loss_and_grad_from_counts(counts, label_smoothing=eps)
+            np.testing.assert_array_equal(grad[2], np.zeros(v))
+
+        model.fit_gd(counts, lr=5.0, num_steps=50, label_smoothing=0.05)
+        np.testing.assert_array_equal(model.W[2], np.zeros(v))
+        np.testing.assert_allclose(model.predict_probs(2), np.full(v, 1.0 / v), atol=1e-12)
+
+        h_full = full_hessian(model.W, counts)
+        unseen_block = h_full[2 * v : 3 * v, 2 * v : 3 * v]
+        np.testing.assert_array_equal(unseen_block, np.zeros((v, v)))
+        self.assertTrue(np.all(np.linalg.eigvalsh(h_full) >= -1e-12))
 
 
 if __name__ == "__main__":
