@@ -89,7 +89,6 @@ def bits_per_byte(total_bits, raw_passages, encoded_passages=None, vocab=None):
 
 
 def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
-    """Accumulate raw metric totals over all predicted tokens in one passage."""
     seq = [BOS_ID] * ctx_len + list(passage)
     if include_eos:
         seq.append(EOS_ID)
@@ -118,7 +117,6 @@ def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
 
 
 def _doc_averages(per_doc, bpb_valid):
-    """Average per-document metrics with equal weight per passage."""
     doc_nll = float(np.mean([d["nll"] for d in per_doc]))
     doc_ppls = [d["perplexity"] for d in per_doc]
     return {

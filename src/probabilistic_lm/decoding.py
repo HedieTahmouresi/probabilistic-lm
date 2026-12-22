@@ -110,7 +110,6 @@ def greedy_decode(model, prompt_ids, max_new_tokens, min_new_tokens=0,
 
 
 def _beam_rank_score(log_prob, length, length_penalty):
-    """Score a beam hypothesis using optional length normalization log_p / length^gamma."""
     if length == 0 or length_penalty == 0.0:
         return log_prob
     return log_prob / (length ** length_penalty)

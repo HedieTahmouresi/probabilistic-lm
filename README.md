@@ -14,7 +14,7 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
 ## Datasets
 
-We use two English text corpora stored under `data/raw/`:
+I use two English text corpora stored under `data/raw/`:
 
 | Dataset | Role | Size | Source |
 | --- | --- | ---: | --- |

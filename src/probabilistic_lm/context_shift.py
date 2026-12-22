@@ -41,7 +41,6 @@ def jensen_shannon(p_counts, q_counts):
 
 
 def _pick_ar_token(probs, mode, top_p, rng):
-    """Pick the next autoregressive token after masking BOS, EOS, and UNK."""
     masked = probs.copy()
     for bad_id in (BOS_ID, EOS_ID, UNK_ID):
         if bad_id < len(masked):
@@ -61,7 +60,6 @@ def _pick_ar_token(probs, mode, top_p, rng):
 
 
 def _context_and_seen(model, history, seen_contexts):
-    """Return (full context tuple, whether that context appeared in training)."""
     if isinstance(model, NGramModel):
         ctx = model.get_context(history)
         is_seen = model.is_context_seen(history) if seen_contexts is None else (ctx in seen_contexts)

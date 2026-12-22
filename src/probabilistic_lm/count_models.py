@@ -28,7 +28,7 @@ class NGramModel:
         self.estimator = estimator
         self.alpha = alpha
         # BOS_ID (0) only appears in contexts, never as a predicted target.
-        self.num_targets = vocab_size - EOS_ID
+        self.num_targets = vocab_size - 1
 
         self.counts = defaultdict(Counter)
         self.context_totals = Counter()

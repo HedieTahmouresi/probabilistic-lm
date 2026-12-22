@@ -43,7 +43,6 @@ def log_softmax(logits, temperature=1.0):
 
 
 def _smoothed_targets(y, vocab_size, eps):
-    """Build target matrix q[n, j] = (1 - eps) * 1[j == y[n]] + eps / V."""
     if not (0.0 <= eps < 1.0):
         raise ValueError("label_smoothing must be in [0, 1)")
     q = np.full((len(y), vocab_size), eps / vocab_size, dtype=float)

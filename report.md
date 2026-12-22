@@ -2,9 +2,9 @@
 
 ## 1. Tokenization and Statistical Analysis
 
-### Data Split and Tokenization Conventions
+### Data Split and Tokenization
 
-I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages at blank lines (`\n\n`), keeping each blank-line separator attached to the end of its passage so concatenating all passages recovers the original file byte-for-byte. Download URLs and `sha256sum -c data/SHA256SUMS` verification commands for both Tiny Shakespeare and the Section 7 Project Gutenberg corpus are recorded in `README.md`. Before fitting any vocabulary, the 7,222 passages are split sequentially into 80% train, 10% validation, and 10% test:
+I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages on blank lines (`\n\n`), keeping each blank-line separator at the end of its passage so concatenating the passages reproduces the raw file byte-for-byte. Download commands and SHA-256 checks for Tiny Shakespeare and the Section 7 Project Gutenberg book are in `README.md`. Before building any vocabulary, I split the 7,222 passages sequentially into 80% train, 10% validation, and 10% test:
 
 | Split | Passages | Characters | Share of corpus |
 | --- | ---: | ---: | ---: |
@@ -12,13 +12,13 @@ I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` c
 | Validation | 722 | 104,802 | 9.4% |
 | Test | 723 | 82,409 | 7.4% |
 
-All Section 1 vocabularies and corpus statistics are computed deterministically on the unpadded training split only (no `<BOS>`/`<EOS>` padding and no random seed).
+All Section 1 vocabularies and statistics come from the unpadded training split only (deterministic, no `<BOS>`/`<EOS>` padding).
 
-Two lossless tokenizers are built from scratch in `src/probabilistic_lm/tokenization.py`:
-- Character tokenizer (`tokenize_chars`): splits text into individual Unicode characters (`list(text)`).
-- Word tokenizer (`tokenize_words`): matches `[A-Za-z]+(?:['’][A-Za-z]+)*|\d+|\s+|.` to group English words (including internal apostrophes like `know't` and `we'll`), digit runs, whitespace runs, and individual punctuation characters.
+Both tokenizers live in `src/probabilistic_lm/tokenization.py` and are lossless (joining their tokens recovers the exact input string):
+- Character tokenizer (`tokenize_chars`): splits text with `list(text)`.
+- Word tokenizer (`tokenize_words`): matches `[A-Za-z]+(?:['’][A-Za-z]+)*|\d+|\s+|.` so words with apostrophes (`know't`, `we'll`), numbers, whitespace runs, and punctuation are all kept intact.
 
-Because both tokenizers keep whitespace, case, and punctuation, joining their tokens reproduces the exact input string. Each vocabulary reserves three special IDs: `0` for `<BOS>` (sequence start context), `1` for `<EOS>` (end of passage), and `2` for `<UNK>` (any token not seen in training). Training tokens start at ID `3` in descending frequency order. For the n-gram and Softmax models in Sections 2 and beyond, `add_boundaries(token_ids, order)` pads each non-empty passage with `(order - 1)` copies of `<BOS>` at the front and one `<EOS>` at the end. Any sequence containing `<UNK>` is no longer lossless, which matters when comparing Bits per Byte in Section 5.
+Each vocabulary reserves `0 = <BOS>`, `1 = <EOS>`, and `2 = <UNK>`, with training tokens starting at ID `3` in descending frequency order. Starting in Section 2, `add_boundaries(token_ids, order)` prepends `(order - 1)` `<BOS>` tokens and appends one `<EOS>`. Any sequence that emits `<UNK>` is no longer lossless, which matters for Bits per Byte in Section 5.
 
 ### Marginal Statistics and Passage Lengths
 
@@ -27,13 +27,13 @@ Because both tokenizers keep whitespace, case, and punctuation, joining their to
 | Character | 928,183 | 65 | 160.67 | 48,997.76 | 4.7744 |
 | Word | 378,977 | 12,894 | 65.60 | 8,128.38 | 6.5319 |
 
-Space (`" "`) is the most common token in both views: 141,628 times (15.26%) at the character level and 141,597 times (37.36%) as a standalone token at the word level. Passage lengths vary widely because Shakespeare alternates between short one-line replies and long monologues.
+Space (`" "`) is the most frequent token in both views: 141,628 times (15.26%) at the character level and 141,597 times (37.36%) as its own token at the word level. Passage lengths have huge variance because Shakespeare mixes short one-line replies with long monologues.
 
 ![Training passage length ECDF](results/section1/passage_lengths.png)
 
 ### Within-Passage Dependence Across Lags
 
-For each lag $k \in \{1, 2, 3, 4, 5, 6, 8, 10\}$, I collect all ordered pairs $(x_i, x_{i+k})$ inside each training passage and compute the empirical joint distribution $P(X, Y)$, right-marginal entropy $H(Y_{\text{lag } k})$, conditional entropy $H(Y \mid X)$, mutual information $I(X; Y) = H(Y_{\text{lag } k}) - H(Y \mid X)$, and the indicator covariance $\text{Cov}(\mathbf{1}[X=x], \mathbf{1}[Y=y]) = P(x, y) - P(x)P(y)$ for each tokenizer's top two tokens: `(" ", "e")` for characters and `(" ", "\n")` for words.
+For lags $k \in \{1, 2, 3, 4, 5, 6, 8, 10\}$, I collected all within-passage pairs $(x_i, x_{i+k})$ on the training set and computed $H(Y \mid X)$, mutual information $I(X; Y) = H(Y_{\text{lag } k}) - H(Y \mid X)$, and indicator covariance $\text{Cov}(\mathbf{1}[X=x], \mathbf{1}[Y=y]) = P(x, y) - P(x)P(y)$ for each tokenizer's top two tokens: `(" ", "e")` for characters and `(" ", "\n")` for words.
 
 | Lag $k$ | Char pairs | Char $H(Y\mid X)$ | Char $I(X;Y)$ | Char Cov(`" "`, `"e"`) | Word pairs | Word $H(Y\mid X)$ | Word $I(X;Y)$ | Word Cov(`" "`, `"\n"`) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,61 +46,41 @@ For each lag $k \in \{1, 2, 3, 4, 5, 6, 8, 10\}$, I collect all ordered pairs $(
 | 8 | 881,971 | 4.5527 | 0.0691 | +0.000256 | 333,265 | 5.1290 | 1.2728 | -0.003486 |
 | 10 | 870,460 | 4.5491 | 0.0412 | -0.000407 | 322,195 | 5.2488 | 1.1693 | -0.003830 |
 
-Notice that at every lag, $H(Y \mid X) + I(X; Y)$ equals the lag-$k$ right-marginal entropy $H(Y_{\text{lag } k})$ (saved as `right_entropy_bits` in `results/section1/lag_stats.csv` and `summary.json`) rather than the full-corpus marginal $H(X)$. For example, at character lag 10, $4.5491 + 0.0412 = 4.5903$ bits, which sits 0.1841 bits below full-corpus $H(X) = 4.7744$ bits because taking $Y = x_{i+k}$ drops the first $k$ tokens of every passage (mostly uppercase speaker names like `FIRST CITIZEN:`) along with passages shorter than $k + 1$.
-
-At character lag 1, the joint probability $P(\text{" "}, \text{"e"})$ is 0.002059 and the conditional probability $P(\text{"e"} \mid \text{" "})$ is 0.013408. That is far below the overall training share of `"e"` (8.54%), giving a negative covariance of -0.011130 because English words rarely start with `"e"` compared to how often `"e"` appears inside or at the end of words. At word lag 1, `" "` and `"\n"` are never adjacent because `\s+` merges consecutive whitespace into a single token, so $P(\text{" "}, \text{"\n"}) = 0$ and the covariance is -0.021588.
+At character lag 1, $P(\text{" "}, \text{"e"}) = 0.002059$ and $P(\text{"e"} \mid \text{" "}) = 0.013408$, well below the 8.54% overall share of `"e"`, giving a negative covariance (-0.011130) because English words rarely start with `"e"`. At word lag 1, `" "` and `"\n"` can never appear next to each other because `\s+` merges adjacent whitespace, so $P(\text{" "}, \text{"\n"}) = 0$ and the covariance is -0.021588.
 
 ![Mutual information and conditional entropy across lags](results/section1/lag_mi.png)
 
-- **Hypothesis:** Nearby tokens should share much more information than distant tokens, so mutual information $I(X; Y)$ should drop as lag $k$ increases and conditional entropy $H(Y \mid X)$ should approach the right-marginal entropy $H(Y_{\text{lag } k})$.
-- **Theoretical expectation:** In a short-memory text process, dependence fades with distance: $I(X_t; X_{t+k}) \to 0$ and $H(X_{t+k} \mid X_t) \to H(X_{t+k})$ as $k$ grows.
-- **Empirical result:** Character MI decays smoothly from 1.2266 bits at lag 1 to 0.0412 bits at lag 10, while character $H(Y \mid X)$ rises toward $H(Y_{\text{lag } k})$ (even dipping slightly from 4.5527 at lag 8 to 4.5491 at lag 10 as $H(Y_{\text{lag } k})$ drops). Word MI oscillates instead of decaying monotonically: it peaks at even lags 2 (2.7791 bits), 4 (1.8983 bits), and 6 (1.4914 bits), drops at odd lags, and still sits at 1.1693 bits at lag 10.
-- **Why they differ:** Two effects drive the word-level curve. First, because the lossless word tokenizer emits whitespace as its own token, text alternates `word -> " " -> word -> " " -> word`, so even lags pair real words with real words while odd lags mostly pair words with spaces or punctuation. Second, the word vocabulary has 12,894 types over ~322k–373k pairs; plug-in empirical MI has a well-known upward finite-sample bias when the joint contingency table is large and sparse, which keeps word lag-10 MI well above zero.
-- **NLP takeaway:** Tokenization choices directly shape which dependencies a local model can see. With whitespace kept as separate tokens, a word bigram (`order=2`) often only conditions on a preceding space, so at least a trigram (`order=3`) is needed to condition one word directly on the previous word. High word-pair sparsity also foreshadows why raw MLE word models hit severe zero-probability rates in Section 2.
+My hypothesis was that nearby tokens share much more information than distant ones. In theory, for a short-memory text process, $I(X_t; X_{t+k})$ should decay toward 0 as $k$ grows while $H(Y \mid X)$ approaches the right-marginal entropy $H(Y_{\text{lag } k})$. At the character level, that holds cleanly: MI falls from 1.2266 bits at lag 1 to 0.0412 bits at lag 10. One detail to watch is that $H(Y \mid X) + I(X; Y)$ equals $H(Y_{\text{lag } k})$ rather than the full-corpus $H(X)$—at character lag 10, $4.5491 + 0.0412 = 4.5903$ bits, 0.1841 bits below $H(X) = 4.7744$ because shifting right by $k$ drops the first $k$ tokens of every passage (mostly uppercase speaker headers like `FIRST CITIZEN:`) and passages shorter than $k + 1$.
+
+The word-level curve does not decay monotonically: MI spikes at even lags (2.7791 at lag 2, 1.8983 at lag 4, 1.4914 at lag 6) and stays at 1.1693 bits even at lag 10. Two things cause this difference from theory. First, because whitespace is its own token, sequences alternate `word -> " " -> word -> " " -> word`, so even lags pair words with words while odd lags mostly pair words with spaces or punctuation. Second, with 12,894 word types spread over ~322k–373k pairs, plug-in empirical MI has upward finite-sample bias on a large sparse contingency table. For NLP modeling, this shows how tokenization shapes local context: with separate space tokens, a word bigram often conditions only on `" "`, so you need at least a trigram to condition one word directly on the previous word.
 
 ### Zipf's Law
 
-Ranking the 12,876 letter-based word types in the training split by frequency and fitting an ordinary least-squares line to $\log_{10}(\text{frequency})$ vs. $\log_{10}(\text{rank})$ over ranks 10–1,000 gives a slope of -1.0380 with $R^2 = 0.9945$.
+Ranking the 12,876 letter-based training words by frequency and fitting OLS to $\log_{10}(\text{frequency})$ vs. $\log_{10}(\text{rank})$ over ranks 10–1,000 gives a slope of -1.0380 and $R^2 = 0.9945$.
 
 ![Zipf's law log-log rank-frequency plot](results/section1/zipf.png)
 
-- **Hypothesis:** Word frequencies in Shakespeare's plays should follow an inverse power law with rank.
-- **Theoretical expectation:** Zipf's law predicts $f(r) \propto r^{-s}$ with $s \approx 1$, which appears as a straight line with slope near -1 on a log–log plot.
-- **Empirical result:** Across ranks 10–1,000 the overall trend is close to linear with slope -1.0380 and $R^2 = 0.9945$. However, observed frequencies bend visibly below the fitted line both at ranks 1–9 and inside the start of the fit window across ranks 10–25, while the tail forms flat steps at counts 1, 2, and 3.
-- **Why they differ:** Unweighted linear-rank OLS on integer ranks 10–1,000 puts 901 points in ranks 100–1,000 and only 90 points in ranks 10–99, so the fit is anchored ~10× more heavily to the middle-to-lower ranks than to ranks 10–25. On top of that, a finite ~379k-token corpus has discrete low-count plateaus in the tail, and the most frequent function words and speaker names deviate from a pure power law at the head.
-- **NLP takeaway:** The heavy tail means thousands of words occur only once or twice in training, while many valid English words never appear in training at all. Any practical language model needs smoothing, Dirichlet priors, vocabulary caps, or character/subword representations to handle rare and unseen tokens.
+I expected Shakespeare's word frequencies to follow Zipf's inverse power law ($f(r) \propto r^{-s}$ with $s \approx 1$, slope near -1 on a log–log plot). Overall the fit is very close to linear across ranks 10–1,000, but the data dips below the fitted line at ranks 1–25 and flattens into discrete steps at counts 1, 2, and 3 in the tail. That happens because unweighted OLS over integer ranks 10–1,000 puts ~10× more points in ranks 100–1,000 than in ranks 10–99, while a ~379k-token corpus naturally has low-count plateaus at the tail and speaker names/function words bend the head. In NLP, this heavy tail means a large fraction of words are rare or unseen in training, which is why smoothing, priors, vocabulary caps, or subword/character models are necessary.
 
-### Reproducing Section 1
-
-Run the tests and experiment script from `my-language-model/`:
-
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py
-```
-
-Raw outputs are saved in `results/section1/summary.json`, `results/section1/lag_stats.csv`, and the three PNG figures above.
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py` (outputs in `results/section1/`).
 
 ---
 
 ## 2. Statistical N-Gram Language Models
 
-### Model Setup and Unseen-Context Convention
+### Model Setup and Unseen-Context Rule
 
-I implemented sparse unigram ($n=1$), bigram ($n=2$), and trigram ($n=3$) models in `src/probabilistic_lm/count_models.py` (`NGramModel`) for both tokenizers using three estimators:
+In `src/probabilistic_lm/count_models.py` (`NGramModel`), I implemented sparse unigram, bigram, and trigram models for both tokenizers using one unified formula:
 
 $$P(w \mid c) = \frac{\text{count}(c, w) + \text{pseudocount}}{\text{total}(c) + V \cdot \text{pseudocount}}$$
 
-Here $V$ is the number of predictable target tokens (`<EOS>`, `<UNK>`, and all training source tokens; `<BOS>` only appears in contexts, so $V = 67$ for characters and $V = 12,896$ for words). The three estimators differ only in their pseudocount:
-- MLE: $\text{pseudocount} = 0$.
-- MAP (posterior mode under a symmetric $\text{Dirichlet}(\alpha, \dots, \alpha)$ prior, $\alpha \ge 1$): $\text{pseudocount} = \alpha - 1$.
-- Bayesian Predictive (posterior mean under $\text{Dirichlet}(\alpha, \dots, \alpha)$, $\alpha > 0$): $\text{pseudocount} = \alpha$.
+Here $V$ counts predictable targets (`<EOS>`, `<UNK>`, and all source tokens; `<BOS>` is context-only, so $V = 67$ for characters and $V = 12,896$ for words). The estimators set $\text{pseudocount} = 0$ for MLE, $\alpha - 1$ for MAP (Dirichlet mode, $\alpha \ge 1$), and $\alpha$ for Bayesian Predictive (Dirichlet mean, $\alpha > 0$).
 
-Unseen-context rule: when a context $c$ never appeared in training ($\text{total}(c) = 0$), Bayesian Predictive returns the symmetric Dirichlet prior mean ($1/V$) and MAP ($\alpha > 1$) returns the symmetric Dirichlet prior mode (also $1/V$), with a flat-prior tie-break to $1/V$ when $\alpha = 1$. For MLE, $0/0$ is undefined, so `NGramModel` uses classic suffix backoff: an unseen trigram context $(w_{t-2}, w_{t-1})$ backs off to bigram $(w_{t-1},)$ and then to unigram $()$.
+When a context $c$ was never seen in training ($\text{total}(c) = 0$), Bayesian Predictive and MAP ($\alpha > 1$) return the symmetric Dirichlet prior $1/V$ (with the same $1/V$ tie-break for MAP at $\alpha = 1$). Since $0/0$ is undefined for MLE, `NGramModel` uses suffix backoff for MLE: unseen trigrams back off to bigrams and then to unigrams.
 
 ### 18-Combination Comparison on Validation
 
-To compare all 18 combinations (2 tokenizers × 3 orders × 3 estimators) under the same prior, I evaluated every model on the 722 validation passages using $\alpha = 2.0$ for both MAP (pseudocount $= 1$) and Bayesian Predictive (pseudocount $= 2$).
+I evaluated all 18 combinations (2 tokenizers × 3 orders × 3 estimators) on the 722 validation passages using a shared prior $\alpha = 2.0$ so MAP (pseudocount 1) and Bayesian (pseudocount 2) are distinct:
 
 | Tokenizer | Order | Estimator | Prior $\alpha$ | Val NLL (nats/tok) | Val Perplexity | Non-zero NLL | Zero-prob rate | Unseen-context rate |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -123,15 +103,13 @@ To compare all 18 combinations (2 tokenizers × 3 orders × 3 estimators) under 
 | Word | 3 | MAP | 2.0 | 6.6655 | 784.86 | 6.6655 | 0.00% | 9.39% |
 | Word | 3 | Bayesian | 2.0 | 7.0625 | 1,167.37 | 7.0625 | 0.00% | 9.39% |
 
-- **Hypothesis:** Adding context (1-gram $\to$ 2-gram $\to$ 3-gram) should lower validation NLL and perplexity, while MLE should suffer from zero probabilities that MAP and Bayesian smoothing eliminate.
-- **Theoretical expectation:** Conditioning on more history reduces conditional entropy $H(X_t \mid X_{t-1}, X_{t-2}) \le H(X_t \mid X_{t-1}) \le H(X_t)$ in the true distribution. Under MLE, any unseen $(c, w)$ pair produces $P=0$ and infinite NLL, whereas any positive pseudocount guarantees finite NLL.
-- **Empirical result:** On the character tokenizer, NLL drops from 3.33 (unigram) to 2.49 (bigram) to 2.04–2.07 (trigram). On the word tokenizer at $\alpha = 2.0$, the opposite happens: validation perplexity jumps from 100.36 (unigram) to 338.20 (bigram) to 1,167.37 (trigram). MLE hits zero probability on every model except character unigram, reaching 18.40% zero predictions on word trigrams.
-- **Why they differ:** The total prior mass added to each context is $V \cdot \alpha$. For characters ($V=67$), $V \cdot 2 = 134$ is small next to typical character-context counts. For words ($V=12,896$), $V \cdot 2 = 25,792$ overwhelms most bigram and trigram contexts (which only appeared a handful of times), flattening their predictions almost to uniform. On top of that, 9.39% of word trigram contexts in validation never appeared in training, so MAP and Bayesian fall back to uniform $1/12,896$ (NLL $= 9.46$ nats) on those steps.
-- **NLP takeaway:** More context only helps if you have enough data per context and a prior scaled to the vocabulary size. Naive add-1 or add-2 smoothing works fine for small character alphabets but breaks down on large word vocabularies.
+Going in, I hypothesized that higher n-gram orders would lower NLL (since in the true distribution $H(X_t \mid X_{t-1}, X_{t-2}) \le H(X_t \mid X_{t-1}) \le H(X_t)$) and that MAP/Bayesian smoothing would fix MLE's infinite NLL on unseen pairs. That happened for characters (NLL drops 3.33 $\to$ 2.49 $\to$ 2.04–2.07, while MLE fails with $\infty$ on bigrams and trigrams), but the **opposite** happened for words at $\alpha = 2.0$: Bayesian perplexity jumps from 100.36 (unigram) to 338.20 (bigram) to 1,167.37 (trigram), while MLE hits 18.40% zero probabilities on word trigrams.
 
-### Effect of Prior Strength $\alpha$, Data Size, and Rare Tokens
+The reason is the prior mass term $V \cdot \alpha$ in the denominator. For characters, $67 \times 2 = 134$ is tiny next to typical counts. For words, $12,896 \times 2 = 25,792$ swamps small bigram and trigram counts and flattens them toward uniform, and 9.39% of validation word trigram contexts are completely unseen (getting uniform $1/12,896$, NLL $= 9.46$). In NLP, add-1 or add-2 smoothing works for small alphabets but breaks down on large word vocabularies unless $\alpha$ is scaled down with $V$.
 
-Sweeping $\alpha \in [10^{-5}, 10]$ for the Bayesian models confirms the vocabulary-scaling effect and captures the full U-shaped tradeoff for both word bigrams and word trigrams:
+### Prior Strength $\alpha$, Data Size, and Rare Tokens
+
+Sweeping $\alpha \in [10^{-5}, 10]$ for the Bayesian models shows the full U-shaped tradeoff:
 
 ![Validation NLL across Dirichlet prior strengths](results/section2/prior_sensitivity.png)
 
@@ -144,15 +122,15 @@ Sweeping $\alpha \in [10^{-5}, 10]$ for the Bayesian models confirms the vocabul
 | Word 2-gram | 0.001 | 4.1688 | 64.63 |
 | Word 3-gram | 0.001 | 4.5877 | 98.27 |
 
-Once $\alpha$ is lowered to 0.001 (so $V \alpha \approx 12.9$ instead of 25,792), word bigram perplexity drops from 338.20 down to 64.63, beating the word unigram (100.36). Lowering $\alpha$ further below 0.001 hurts again (at $\alpha = 10^{-5}$, word 2-gram NLL climbs back to 4.3191 and word 3-gram to 5.1275) because seen contexts start assigning tiny probabilities to unseen next words. Word trigram drops from 1,167.37 to 98.27 at $\alpha = 0.001$, though it still trails word bigram because 9.39% of validation trigram contexts are unseen and fall back to uniform $1/V$ rather than backing off to a bigram or unigram distribution. Character 1-gram has 0% unseen targets, so its curve stays flat at 3.3341 and nudges down slightly toward MLE as $\alpha \to 0$.
+Dropping $\alpha$ to 0.001 ($V\alpha \approx 12.9$) cuts word bigram perplexity from 338.20 down to 64.63 (beating the unigram's 100.36) and word trigram from 1,167.37 to 98.27. Pushing $\alpha$ lower to $10^{-5}$ hurts again (word 2-gram rises to 4.3191 and 3-gram to 5.1275) because unseen next words in seen contexts get tiny probabilities. Word trigram still trails bigram at $\alpha = 0.001$ because its 9.39% unseen contexts fall back to uniform $1/V$ rather than backing off to a bigram. Character unigram has 0% unseen targets, so its curve stays flat at 3.3341 and approaches MLE as $\alpha \to 0$.
 
-Growing the training set from 1% (57 passages) to 100% (5,777 passages) with `DATA_SIZE_ALPHA = 1.0` steadily reduces both validation NLL and unseen-context rates across all models. In `run_data_size_study`, the 100%-train vocabulary stays fixed across every subset size so all NLL values are measured over one common target space $V$.
+Growing the training set from 1% (57 passages) to 100% (5,777 passages) at `DATA_SIZE_ALPHA = 1.0`—holding the 100%-train vocabulary fixed so NLL values stay on the same target space $V$—reduces both validation NLL and unseen contexts:
 
 ![Validation NLL and unseen-context rate vs. training set size](results/section2/data_size_effect.png)
 
-At 1% training data, character trigram (NLL $= 2.98$) loses to character bigram (2.75) because 7.57% of trigram contexts are unseen; by 5% data (2.55 vs. 2.62) the curves cross and trigram stays ahead. Word trigram unseen contexts drop from 39.3% at 1% data to 9.4% at 100% data, showing that sparsity remains substantial even on the full training split.
+At 1% data, character trigram (NLL 2.98, 7.57% unseen) actually loses to character bigram (2.75), then overtakes it by 5% data (2.55 vs. 2.62). Word trigram unseen contexts fall from 39.3% at 1% data to 9.4% at 100% data.
 
-Bucketing word bigram validation targets by their training frequency shows directly how Dirichlet smoothing at $\alpha = 2.0$ redistributes probability mass:
+Bucketing word bigram validation targets by training frequency at $\alpha = 2.0$ shows where probability mass moves:
 
 ![Word bigram mean assigned probability by frequency bucket](results/section2/rare_tokens.png)
 
@@ -163,21 +141,15 @@ Bucketing word bigram validation targets by their training frequency shows direc
 | Medium (6–50) | 3,328 | 0.000358 (2.5%) | 0.000216 | 0.000185 |
 | Frequent (>50) | 37,585 | 0.421670 (2.4%) | 0.060398 | 0.037395 |
 
-- **Hypothesis:** Larger training data should reduce unseen contexts and NLL, smaller $\alpha$ should help large-vocabulary n-grams, and Dirichlet priors should eliminate zero probabilities by shifting probability mass away from frequent tokens.
-- **Theoretical expectation:** As $N \to \infty$, unseen contexts shrink and the prior term $V\alpha$ becomes negligible relative to $\text{total}(c)$, so MLE, MAP, and Bayesian estimates all converge to the true distribution. At finite $N$, a symmetric Dirichlet prior pulls every row toward $1/V$ with weight proportional to $V\alpha$.
-- **Empirical result:** All three experiments match the finite-$N$ prediction, with an instructive nuance in the frequency buckets. Smoothing lifts the 1,519 unseen `<UNK>` targets off zero (0.000000 under MLE to 0.000023 under MAP and 0.000031 under Bayesian) and drops the zero-probability rate on rare (1–5) tokens from 5.7% to 0%. However, mean probability on rare (1–5) tokens actually dips slightly from 0.000038 (MLE) to 0.000031 (MAP) and 0.000034 (Bayesian) at $\alpha = 2.0$, because the large denominator term $V\alpha = 25,792$ shrinks observed small-count contexts more than the $+1$ or $+2$ numerator pseudocount adds. Meanwhile, frequent tokens pay the heaviest cost, falling from 0.422 under MLE to 0.060 (MAP) and 0.037 (Bayesian).
-- **Why they differ from asymptotic theory:** At ~379k word tokens across 12,896 target types, most word contexts are nowhere near the large-$N$ regime. A single flat symmetric prior $\alpha$ cannot simultaneously give enough mass to `<UNK>` and avoid over-smoothing observed rare and frequent words.
-- **NLP takeaway:** Practical statistical language models replace flat symmetric Dirichlet smoothing with hierarchical backoff or interpolation (such as Kneser-Ney or the Section 7 weighted ensemble) so unseen higher-order contexts fall back to lower-order n-gram estimates instead of uniform $1/V$.
+In theory, as $N \to \infty$, unseen contexts vanish and $V\alpha$ becomes negligible so MLE, MAP, and Bayesian estimates converge. My hypothesis was that smaller $\alpha$ and more data would lower NLL while smoothing would lift unseen and rare words at the expense of frequent ones. That holds overall, with one subtle twist: at $\alpha = 2.0$, smoothing lifts the 1,519 unseen `<UNK>` targets off zero and cuts the rare-bucket zero rate from 5.7% to 0%, yet the *mean* probability of rare (1–5) words dips slightly (0.000038 MLE $\to$ 0.000031 MAP / 0.000034 Bayesian) because $V\alpha = 25,792$ shrinks observed small-count contexts more than $+1/+2$ adds, while frequent tokens drop sharply from 0.422 to 0.060 / 0.037. Because ~379k word tokens across 12,896 types is still far from the asymptotic regime, practical statistical LMs use hierarchical backoff or interpolation (like Section 7's ensemble) instead of one flat symmetric Dirichlet prior.
 
 ### Frozen vs. Adaptive Multi-Token Bayesian Prediction
 
-For a multi-token sequence $(y_1, \dots, y_T)$, multiplying frozen probabilities evaluates every step with fixed training counts $n_{c, w}$. Adaptive Bayesian prediction updates the posterior counts in the active context after each observed token, computing the exact ordered Dirichlet–Multinomial joint probability:
+Multiplying frozen predictive probabilities uses fixed training counts $n_{c, w}$ at every step. Adaptive Bayesian prediction updates temporary counts $\Delta_{c, w}$ in the active context after each observed token, giving the exact ordered Dirichlet–Multinomial joint probability:
 
 $$P_{\text{adaptive}}(y_1, \dots, y_T \mid \mathcal{D}_{\text{train}}) = \prod_{t=1}^{T} \frac{n_{c_t, y_t} + \Delta_{c_t, y_t} + \alpha}{N_{c_t} + \Delta_{c_t} + V\alpha}$$
 
-where $\Delta_{c, w}$ counts earlier occurrences of $(c, w)$ within the same sequence.
-
-Controlled short-sequence checks (character models, $\alpha = 1.0$, no `<EOS>`):
+Controlled character checks ($\alpha = 1.0$, no `<EOS>`):
 
 | Sequence and model | Frozen $\log P$ | Adaptive $\log P$ | $\Delta \log P$ (adaptive − frozen) |
 | --- | ---: | ---: | ---: |
@@ -186,7 +158,7 @@ Controlled short-sequence checks (character models, $\alpha = 1.0$, no `<EOS>`):
 | Char bigram, repetitive `"abababab"` | -34.7165 | -34.7003 | +0.0162 |
 | Char bigram, diverse `"abcdefgh"` | -50.0476 | -50.0476 | 0.0000 |
 
-Validation passages (722 passages, $\alpha = 1.0$):
+All 722 validation passages ($\alpha = 1.0$):
 
 | Tokenizer | Order | Mean $\Delta \log P$ / passage | Mean $\Delta$ NLL / token | Passages where adaptive > frozen |
 | --- | ---: | ---: | ---: | ---: |
@@ -199,63 +171,54 @@ Validation passages (722 passages, $\alpha = 1.0$):
 
 ![Distribution of adaptive minus frozen log-probability across validation passages](results/section2/frozen_vs_adaptive.png)
 
-- **Hypothesis:** Updating posterior counts within a passage should boost sequence probability whenever tokens or contexts repeat, and leave probability unchanged when no context repeats.
-- **Theoretical expectation:** In a Dirichlet–Multinomial predictive distribution (a Pólya urn), observing $y_t$ in context $c_t$ raises the numerator for $y_t$ more than the denominator for future visits to $c_t$, so repeated $(c, w)$ pairs get higher probability under adaptive scoring, while novel tokens in a repeated context get slightly lower probability. If every context appears only once, frozen and adaptive are identical.
-- **Empirical result:** On the controlled examples, `"zzzzzzzz"` and `"abababab"` gain probability under adaptive updates, diverse `"abcdefgh"` loses a tiny amount under unigram and has exact zero difference under bigram (no repeated context). Across all 722 validation passages (shown without trimming on the symmetric log axis above), adaptive scoring improves mean log-probability for every model, with a much larger average gain on word models (+2.10 nats/passage on word bigram) than character models (+0.04 nats/passage on char bigram).
-- **Why they differ across models and passages:** Two effects explain the two-sided histogram and the gap between word and character models. First, natural text is bursty: a Shakespeare speech reuses the same rare words, character names (often mapped to `<UNK>`), and phrases several times in one passage, so once adaptive Bayes sees a rare word or `<UNK>` once, its second occurrence gets a much higher probability (driving the positive tail from +1 to +100+ nats on word bigram). Second, character contexts already have huge training counts, so adding +1 barely moves the ratio, whereas sparse word contexts shift noticeably after a single observation. On shorter passages without repeated rare pairs, the growing denominator slightly lowers adaptive log-probability, creating the negative cluster just left of zero and keeping the median near zero even when the mean gain is strongly positive.
-- **NLP takeaway:** Posterior updating acts as a simple online cache model: it adapts immediately to the local topic and vocabulary of the current document, much like cache language models and in-context learning reuse recent words.
+I expected posterior updates to help whenever a sequence repeats tokens in the same context and do nothing when no context repeats. Theoretically, this is a Pólya urn: seeing $(c, y)$ once increases $y$'s future probability in context $c$, while slightly lowering the probability of *other* tokens in context $c$ because the denominator grows by 1. The controlled checks confirm this (`"zzzzzzzz"` and `"abababab"` gain probability; bigram `"abcdefgh"` has exact 0 difference). On validation passages, adaptive scoring improves mean log-probability for every model, with a much larger average gain for words (+2.10 nats/passage on word bigram) than characters (+0.04 nats/passage).
 
-### Reproducing Section 2
+Why the big gap and the two-sided histogram? Real text is bursty—a speech reuses the same rare words and character names (often `<UNK>`) several times—and sparse word contexts shift much faster after +1 count than huge character contexts, creating the large positive tail (+1 to +100+ nats). On short passages without repeated rare pairs, the growing denominator slightly lowers adaptive log-probability, producing the small negative cluster left of zero. In NLP, this is the basic idea behind cache language models and local adaptation to a document's topic.
 
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec02_ngrams.py
-```
-
-Raw tables and figures are saved under `results/section2/`.
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec02_ngrams.py` (outputs in `results/section2/`).
 
 ---
 
 ## 3. Trainable Softmax Bigram Model
 
-### Model Setup, Vocabulary Cap, and Loss Equations
+### Model Setup, Vocabulary Cap, and Loss
 
-I implemented a trainable bigram model in `src/probabilistic_lm/softmax_bigram.py` (`SoftmaxBigramModel`) parameterized by a dense $V \times V$ logit matrix $W$, where row $i$ holds the unnormalized scores for the next token after context $i$. Unlike Section 2's count model, which dropped `<BOS>` from the output set, this model keeps all $V$ token IDs (including `<BOS>` at ID 0) in both rows and columns of $W$ to match standard neural language models. Training drives the `<BOS>` column logits negative because `<BOS>` never appears as a target; when generation needs to forbid `<BOS>`, decoding masks its logit to $-\infty$ rather than changing the matrix shape.
+In `src/probabilistic_lm/softmax_bigram.py` (`SoftmaxBigramModel`), I parameterized a bigram model with a $V \times V$ logit matrix $W$, where row $i$ holds the unnormalized next-token scores after context $i$. Unlike Section 2, $W$ keeps all $V$ IDs (including `<BOS>` at index 0) in both rows and columns, matching standard neural LMs; training pushes the `<BOS>` column negative since `<BOS>` never occurs as a target, and decoding masks `<BOS>` to $-\infty$ when generating.
 
-For the character model, I kept the full training vocabulary ($V = 68$: 65 source characters plus `<BOS>`, `<EOS>`, `<UNK>`, with 0.00% `<UNK>` rate on both train and validation, 933,960 training pairs and 105,524 validation pairs). For the word model, a full $12{,}897 \times 12{,}897$ float64 matrix would occupy 1.3 GB before gradients, so I capped the vocabulary to the top 1,000 training tokens ($V = 1{,}003$, 7.7 MB, 384,754 training pairs, 43,946 validation pairs) and mapped all remaining words to `<UNK>`. That cap gives a 9.52% `<UNK>` rate on training tokens (9.37% of bigram targets including `<EOS>`) and 11.01% on validation tokens (10.83% of targets). Because collapsing rare words into one `<UNK>` token makes prediction easier than choosing among 12,894 distinct words, the capped word NLL below is not directly comparable to Section 2's full-vocabulary word models.
+For characters I used the full vocabulary ($V = 68$, 0.00% `<UNK>`, 933,960 train pairs, 105,524 val pairs). For words, a dense $12{,}897 \times 12{,}897$ float64 matrix would take 1.3 GB before gradients, so I capped the vocabulary to the top 1,000 training words ($V = 1{,}003$, 7.7 MB, 384,754 train pairs, 43,946 val pairs) and mapped the rest to `<UNK>`. That produces 9.52% train / 11.01% val token `<UNK>` rates (9.37% / 10.83% of bigram targets including `<EOS>`). Since collapsing rare words into one `<UNK>` token makes prediction easier, this capped word NLL cannot be compared directly to Section 2's full-vocabulary word models.
 
-Given logits $z = W_{x,:}$ and temperature $T > 0$, numerically stable Softmax and log-Softmax subtract the row maximum $m = \max_k (z_k / T)$ before exponentiating:
+With temperature $T > 0$, stable Softmax subtracts the row maximum $m = \max_k(z_k / T)$ before exponentiating:
 
 $$\text{softmax}\!\left(\frac{z}{T}\right)_j = \frac{\exp(z_j / T - m)}{\sum_{k=1}^{V} \exp(z_k / T - m)}$$
 
-For $N$ bigram pairs $\{(x_n, y_n)\}_{n=1}^N$ and label smoothing $\varepsilon \in [0, 1)$, the target distribution is $q_n(j) = (1 - \varepsilon)\mathbf{1}[j = y_n] + \frac{\varepsilon}{V}$. The cross-entropy loss and analytical gradient are:
+For $N$ pairs $\{(x_n, y_n)\}_{n=1}^N$ and label smoothing $\varepsilon \in [0, 1)$, let $q_n(j) = (1 - \varepsilon)\mathbf{1}[j = y_n] + \frac{\varepsilon}{V}$. The cross-entropy loss and analytical gradient are:
 
 $$\mathcal{L}_\varepsilon(W) = -\frac{1}{N}\sum_{n=1}^{N}\sum_{j=1}^{V} q_n(j)\log P_W(j \mid x_n), \qquad \frac{\partial \mathcal{L}_\varepsilon}{\partial W_{i,j}} = \frac{1}{N}\sum_{n:\,x_n = i}\big(P_W(j \mid i) - q_n(j)\big)$$
 
-`loss_and_grad(x, y)` computes this full $V \times V$ pair-level gradient directly for gradient checking and unit tests. Inside `fit_sgd`, mini-batch updates apply the exact same formula in place to only the active rows in each batch via `np.add.at`, avoiding a full $V \times V$ gradient allocation on every mini-batch. Because a bigram model depends only on the single previous token, summing over all $N$ pairs is also algebraically identical to aggregating the training set once into the $V \times V$ count matrix $C$, where row $i$ has total $c_i = \sum_j C_{i,j}$:
+Because a bigram depends only on one previous token, summing over pairs is algebraically identical to aggregating training counts once into $C \in \mathbb{R}^{V \times V}$ (with row sums $c_i = \sum_j C_{i,j}$):
 
 $$\frac{\partial \mathcal{L}_\varepsilon}{\partial W_{i,j}} = \frac{c_i P_W(j \mid i) - \tilde{C}_{i,j}}{N}, \qquad \tilde{C}_{i,j} = (1 - \varepsilon)C_{i,j} + \frac{\varepsilon}{V}c_i$$
 
-Unit tests verify that both forms agree to within 1e-12. `fit_gd` uses `loss_and_grad_from_counts` to run exact full-batch gradient descent. Setting the gradient to zero explains the MLE connection directly: for $\varepsilon = 0$, $c_i P_W(j \mid i) = C_{i,j}$, so $P_W(j \mid i) = C_{i,j} / c_i = \hat{P}_{\text{MLE}}(j \mid i)$ on every seen context.
+`loss_and_grad(x, y)` computes the pair-level gradient directly, `fit_sgd` applies the same update in place on active batch rows via `np.add.at`, and `fit_gd` uses `loss_and_grad_from_counts(C)` (unit tests verify both match to 1e-12). Setting the gradient to zero shows that at $\varepsilon = 0$, $P_W(j \mid i) = C_{i,j} / c_i = \hat{P}_{\text{MLE}}(j \mid i)$ on every seen context.
 
 ### Gradient Checking and Hessian Inspection
 
-I checked the analytical gradient against central finite differences ($\frac{\mathcal{L}(W + hE_{ij}) - \mathcal{L}(W - hE_{ij})}{2h}$ with $h = 10^{-5}$):
+Comparing the analytical gradient against central finite differences ($h = 10^{-5}$):
 
 | Check | Entries checked | Max abs error | Max rel error |
 | --- | ---: | ---: | ---: |
 | Toy model ($V = 5$, pair-level) | 25 (all) | 2.19e-11 | 3.40e-9 |
 | Character model ($V = 68$, count matrix) | 12 (random) | 4.13e-11 | 1.27e-3 |
 
-The larger relative error on one character entry comes from dividing roughly 4e-11 finite-difference noise by a very small gradient magnitude on a low-frequency coordinate; absolute agreement is around 4e-11 on both checks.
+The 1.27e-3 relative error on one character entry comes from dividing ~4e-11 finite-difference noise by a tiny gradient on a rare coordinate; absolute error stays around 4e-11.
 
-Because each context row $W_{i,:}$ only interacts with pairs starting at $i$, the full $V^2 \times V^2$ Hessian is block-diagonal with one $V \times V$ block per row:
+Because context rows do not interact in the loss, the full $V^2 \times V^2$ Hessian is block-diagonal with one $V \times V$ block per row:
 
 $$H^{(i)} = \frac{\partial^2 \mathcal{L}}{\partial W_{i,:}^2} = \frac{c_i}{N}\big(\operatorname{diag}(p_i) - p_i p_i^\top\big)$$
 
-Since $\operatorname{diag}(p_i) - p_i p_i^\top$ is the covariance matrix of a categorical random variable, every block is symmetric and positive semi-definite ($H^{(i)} \succeq 0$), making $\mathcal{L}(W)$ convex. Each block also satisfies $H^{(i)}\mathbf{1} = 0$ because adding a constant to a row leaves Softmax unchanged. On a random $V = 5$ toy model (25 × 25 Hessian), $\lambda_{\min} = -8.67 \times 10^{-18}$ (zero up to floating-point rounding), $\lambda_{\max} = 0.0641$, and 5 eigenvalues are zero (one per row).
+Each block is a scaled categorical covariance matrix, so $H^{(i)} \succeq 0$ (making $\mathcal{L}$ convex), and $H^{(i)}\mathbf{1} = 0$ from Softmax shift-invariance. On a random $V = 5$ toy model (25 × 25 Hessian), $\lambda_{\min} = -8.67 \times 10^{-18}$ (zero up to floating-point rounding), $\lambda_{\max} = 0.0641$, and 5 eigenvalues are zero (one per row).
 
-Inspecting three character context rows after 1,000 GD steps shows how uneven the curvature is across frequencies:
+Three character rows after 1,000 GD steps show how sharply curvature varies with token frequency:
 
 | Context group | Token | Count $c_i$ | Weight $c_i / N$ | $\lambda_{\max}$ (trained) | Worst-case bound $\frac{c_i}{2N}$ | Safe row LR $< \frac{4N}{c_i}$ | Non-zero condition ratio |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -265,15 +228,11 @@ Inspecting three character context rows after 1,000 GD steps shows how uneven th
 
 ![Character row-Hessian spectra by context frequency](results/section3/hessian_spectrum.png)
 
-- **Hypothesis:** Every Hessian block should be positive semi-definite with a zero eigenvalue from shift invariance, and its curvature should scale directly with the context frequency $c_i / N$.
-- **Theoretical expectation:** For any probability vector $p$, $\lambda_{\max}(\operatorname{diag}(p) - pp^\top) \le \frac{1}{2}$, so $\lambda_{\max}(H^{(i)}) \le \frac{c_i}{2N}$. Full-batch GD with a single global learning rate $\eta$ must satisfy $\eta < 2 / \lambda_{\max}$ across the most frequent context to avoid diverging.
-- **Empirical result:** Every eigenvalue is non-negative up to floating-point noise, the $V = 5$ model has 5 zero eigenvalues, and across character contexts $\lambda_{\max}$ spans six orders of magnitude from 1.97e-2 (`' '`) down to 1.61e-8 (`'$'`). That gives global curvature bounds of $\eta < 26.38$ for character ($\max c_i / N = 0.1516$) and $\eta < 10.87$ for capped word ($\max c_i / N = 0.3680$, where `' '` accounts for an even larger share of pairs).
-- **Why exact $\lambda_{\max}$ is below the bound:** At initialization ($W = 0$), every probability is $1/V$, so the non-zero eigenvalues all equal $\frac{c_i}{NV}$ (2.23e-3 for `' '`). As training concentrates mass onto a subset of likely next tokens, curvature rises from $\frac{c_i}{NV}$ toward the upper bound $\frac{c_i}{2N}$ (which is attained only at a 50/50 split between two tokens). For `' '`, mass stays spread across several common word-initial letters, so $\lambda_{\max}$ reaches 1.97e-2 instead of 7.58e-2. If a row sharpens all the way toward a deterministic one-hot distribution ($p_{(1)} \to 1$), curvature drops back toward 0 because $\operatorname{tr}(\operatorname{diag}(p_i) - p_i p_i^\top) = 1 - \sum_j p_{ij}^2 \to 0$.
-- **NLP takeaway:** Dividing the loss by $N$ makes each token row's curvature proportional to how often that token appears. Under plain full-batch GD, a single step size safe for `' '` moves rare tokens orders of magnitude slower, which is why real NLP training uses mini-batch updates or per-parameter adaptive learning rates like Adam.
+My hypothesis was that every block would be PSD with one zero eigenvalue and curvature proportional to $c_i / N$. Theoretically, $\lambda_{\max}(\operatorname{diag}(p) - pp^\top) \le \frac{1}{2}$ (attained at a 50/50 split between two tokens), so $\lambda_{\max}(H^{(i)}) \le \frac{c_i}{2N}$, which puts the global GD stability limit $\eta < 2/\lambda_{\max}$ at 26.38 for character ($\max c_i/N = 0.1516$) and 10.87 for capped word ($\max c_i/N = 0.3680$). Empirically, $\lambda_{\max}$ spans six orders of magnitude from 1.97e-2 (`' '`) down to 1.61e-8 (`'$'`), staying below the worst-case bound because `' '` spreads mass across many starting letters (starting at $\frac{c_i}{NV} = 2.23\times 10^{-3}$ at uniform $W=0$, peaking near a 50/50 split, and shrinking back toward 0 if a row becomes nearly deterministic). For NLP training, this uneven curvature explains why a single global GD step size safe for `' '` barely moves rare tokens—motivating mini-batch SGD and per-parameter adaptive optimizers like Adam.
 
 ### Full-Batch GD vs. Mini-Batch SGD
 
-Guided by the Hessian bounds, I trained full-batch GD with `lr = 20.0` (1,000 steps, 0.79s) on character and `lr = 8.0` (400 steps, 24.27s) on capped word, then compared those runs against mini-batch SGD (`SEED = 42`) at batch sizes 64, 512, and 4,096 (all runtimes are saved in `results/section3/summary.json`):
+Using step sizes safely below the Hessian bounds, I ran full-batch GD (`lr = 20.0`, 1,000 steps, 0.79s on char; `lr = 8.0`, 400 steps, 24.27s on word) against mini-batch SGD (`SEED = 42`) at batch sizes 64, 512, and 4,096:
 
 | Tokenizer | Optimizer | Batch size | LR | Passes (epochs/steps) | Optimizer updates | Final train NLL | Final val NLL |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -288,22 +247,18 @@ Guided by the Hessian bounds, I trained full-batch GD with `lr = 20.0` (1,000 st
 
 ![Validation NLL across passes over the training data for GD vs. SGD](results/section3/gd_vs_sgd.png)
 
-- **Hypothesis:** Full-batch GD should decrease loss smoothly and monotonically, while mini-batch SGD should make much faster progress per epoch over the data, with smaller batches taking more updates per epoch.
-- **Theoretical expectation:** Because the objective is convex and each GD step satisfies $\eta < 2 / \lambda_{\max}$, full-batch GD decreases training loss monotonically. Mini-batch SGD makes unbiased but noisy updates, trading gradient variance for $N / B$ parameter updates per pass; with a constant learning rate $\eta$, it settles in an $O(\eta \sigma^2)$ noise neighborhood around the optimum (where $\sigma^2$ is the stochastic gradient variance), whereas exact convergence requires a decaying step-size schedule ($\sum_t \eta_t = \infty$ and $\sum_t \eta_t^2 < \infty$).
-- **Empirical result:** On character data, 5 epochs of SGD at $B = 64$ (72,970 updates) reach val NLL 2.4969, beating 1,000 steps of full-batch GD (2.5150). On capped word data the gap is much larger: 3 epochs of SGD at $B = 64$ (18,036 updates) reach val NLL 2.9964, beating 400 steps of full-batch GD (3.6120) by more than 0.61 nats.
-- **Why word validation NLL is lower than training NLL:** In all four word runs, validation NLL is 0.15–0.21 nats lower than training NLL (3.6120 vs. 3.8237 for GD). That happens because 83.4% of validation pairs have frequent contexts ($\text{count} > 500$) compared to 80.8% in training, mostly because `<UNK>` makes up 10.8% of validation contexts versus 9.4% in training. Those frequent contexts converged much closer to MLE than the rare contexts that appear more often in training.
-- **NLP takeaway:** On skewed language data where a handful of tokens dominate the Hessian, doing many cheap mini-batch updates per epoch beats waiting for exact full-corpus gradients, even on a convex model.
+I expected full-batch GD to decrease smoothly while mini-batch SGD made much faster progress per pass over the dataset. In theory, convex GD with $\eta < 2/\lambda_{\max}$ decreases monotonically, while mini-batch SGD trades gradient variance for $N/B$ updates per epoch (bouncing in a small noise neighborhood under a constant learning rate unless the learning rate decays). Empirically, 5 epochs of $B=64$ SGD on character (2.4969 val NLL) beats 1,000 steps of GD (2.5150), and 3 epochs of $B=64$ SGD on word (2.9964) beats 400 steps of GD (3.6120) by over 0.61 nats.
 
-### Comparison with Empirical MLE and Zero-Probability Behavior
+One surprise was that capped word validation NLL is 0.15–0.21 nats *lower* than training NLL in every run (e.g., 3.6120 vs. 3.8237 for GD). Checking the context counts explains why: 83.4% of validation pairs come from frequent contexts ($\text{count} > 500$) vs. 80.8% in training (mostly because `<UNK>` is 10.8% of validation contexts vs. 9.4% in train), and frequent contexts converge far faster than rare ones. In real NLP workloads, taking many noisy mini-batch steps per epoch beats waiting for full-corpus gradients even on convex problems.
 
-After full-batch GD, I compared the learned Softmax bigram distribution against the exact empirical bigram MLE $\hat{P}_{\text{MLE}}$:
+### Comparison with Empirical MLE and Zero Probabilities
+
+Comparing the GD-trained Softmax models against empirical MLE $\hat{P}_{\text{MLE}}$:
 
 | Tokenizer | MLE train NLL | GD train NLL | Gap | MLE val zero rate | GD val NLL | Mean prob on zero pairs | Min prob on zero pairs | Max $|W_{i,j}|$ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Character | 2.4458 | 2.4823 | 0.0365 | 0.14% | 2.5150 | 4.22e-3 | 1.81e-4 | 8.01 |
 | Word (cap 1,000) | 2.5391 | 3.8237 | 1.2846 | 0.38% | 3.6120 | 9.70e-4 | 2.45e-5 | 10.53 |
-
-Breaking down the gap by context frequency bucket matches the Hessian prediction:
 
 | Tokenizer | Context bucket | Contexts | Weighted TV distance | Weighted KL(MLE $\|$ Softmax) |
 | --- | --- | ---: | ---: | ---: |
@@ -316,15 +271,11 @@ Breaking down the gap by context frequency bucket matches the Hessian prediction
 
 ![Weighted KL divergence between empirical MLE and GD-trained Softmax bigram](results/section3/mle_comparison.png)
 
-- **Hypothesis:** Under $\varepsilon = 0$, learned Softmax probabilities should approach $\hat{P}_{\text{MLE}}$ fastest on frequent contexts, while keeping strictly positive probabilities on zero-count pairs after a finite number of steps.
-- **Theoretical expectation:** For any pair $(i, j)$ with $C_{i,j} = 0$, the gradient pushes $W_{i,j} \to -\infty$ as steps $\to \infty$, so exact MLE is only attained in the limit with infinite logits. At any finite step count, $\exp(W_{i,j}) > 0$ prevents exact zeros and keeps validation NLL finite.
-- **Empirical result:** Frequent character contexts ($>10{,}000$ occurrences) match MLE within 0.0166 weighted TV distance (0.0173 nats KL), while rare character contexts (1–1,000) remain 0.5180 TV (0.8638 nats) away. On capped word data, the 514 rare contexts (1–50) and 429 medium contexts (51–500) have barely moved from uniform ($\text{TV} \approx 0.99$), whereas the 59 frequent contexts dropped to $\text{TV} = 0.1886$ ($\text{KL} = 0.3513$). MLE gets $\text{NLL} = \infty$ on validation due to 0.14% (char) and 0.38% (word) unseen pairs, while finite-step GD assigns positive probability everywhere (minimum 1.81e-4 char, 2.45e-5 word).
-- **Why they differ:** Two factors separate finite-step GD from MLE. Uneven Hessian curvature slows rare rows down by orders of magnitude, and zero-count transitions (including `<BOS>` as a target) have no finite optimal logit when $\varepsilon = 0$, so their logits drift slowly negative without settling.
-- **NLP takeaway:** Stopping gradient-based training after a finite budget acts as an implicit regularizer against zero probabilities. Left to run forever with no regularization or smoothing, an unregularized Softmax bigram reproduces MLE's zero-probability failure with diverging logits.
+I expected the learned probabilities to match MLE closely on frequent contexts while staying strictly positive on zero-count transitions. Theoretically, when $\varepsilon = 0$, any pair with $C_{i,j} = 0$ pushes $W_{i,j} \to -\infty$, so exact MLE is only reached in the limit with infinite logits; after any finite number of steps, $\exp(W_{i,j}) > 0$ prevents zero probabilities. The bucket table confirms the Hessian prediction: frequent character contexts match MLE tightly (TV 0.0166, KL 0.0173), while rare and medium word contexts have barely moved from uniform (TV $\approx 0.99$). As a result, MLE gets infinite validation NLL (0.14% char / 0.38% word zero pairs) while finite-step GD keeps minimum probabilities at 1.81e-4 (char) and 2.45e-5 (word). In NLP, stopping gradient training early acts like implicit smoothing—without it or explicit regularization, unregularized Softmax logits eventually drift toward $-\infty$ and recreate MLE's zero-probability problem.
 
 ### Temperature Scaling
 
-I evaluated the GD-trained character and capped word models across temperatures $T \in [0.25, 3.0]$ on validation NLL and mean predictive entropy (in nats):
+Evaluating the GD-trained models across $T \in [0.25, 3.0]$ on validation NLL and mean predictive entropy (nats):
 
 ![Validation NLL and predictive entropy vs. temperature](results/section3/temperature_scaling.png)
 
@@ -333,15 +284,11 @@ I evaluated the GD-trained character and capped word models across temperatures 
 | Character | 4.7103 (0.738) | 2.5184 (2.397) | **2.5150** (2.570) | 2.6549 (3.248) | 3.1855 (3.975) | **1.0** |
 | Word (cap 1,000) | 7.3269 (0.920) | **3.5594** (3.823) | 3.6120 (4.338) | 4.1898 (6.119) | 5.4400 (6.862) | **0.9** |
 
-- **Hypothesis:** Temperature scaling reshapes confidence monotonically (smaller $T$ lowers entropy, larger $T$ raises it), and a well-converged model trained with proper cross-entropy should peak near $T = 1.0$.
-- **Theoretical expectation:** As $T \to 0$, Softmax approaches a point mass on the argmax (entropy $\to 0$, with very large NLL on wrong guesses). As $T \to \infty$, it approaches uniform $1/V$ (entropy $\to \log V$, 4.22 nats for char and 6.91 nats for word).
-- **Empirical result:** Mean entropy rises monotonically toward $\log V$ on both models. For character, $T^* = 1.0$ achieves the lowest validation NLL (2.5150). For the under-trained word GD model, slightly sharpening logits to $T^* = 0.9$ lowers validation NLL from 3.6120 to 3.5594 (perplexity 37.04 $\to$ 35.14).
-- **Why they differ:** The character model is close to converged on almost all validation mass, so its probabilities are already calibrated at $T = 1.0$. The 400-step word GD model is still under-confident because many rows have not moved far enough from uniform initialization, so $T = 0.9$ compensates for under-training by pushing those rows away from uniform.
-- **NLP takeaway:** Post-hoc temperature scaling adjusts global over- or under-confidence with a single scalar and no retraining. In Section 4, the same parameter trades off diversity against conservatism during sampling.
+I expected smaller $T$ to sharpen predictions (entropy $\to 0$) and larger $T$ to flatten them toward uniform (entropy $\to \log V$: 4.22 nats char, 6.91 nats word), with optimal validation NLL near $T = 1.0$ for a converged cross-entropy model. Entropy climbs monotonically on both models, and character peaks right at $T^* = 1.0$ (2.5150). On the under-trained 400-step word GD model, however, $T^* = 0.9$ improves validation NLL from 3.6120 to 3.5594 (PPL 37.04 $\to$ 35.14) because many word rows are still too close to uniform initialization and sharpening slightly compensates for under-training. In NLP, temperature scaling gives a cheap one-scalar way to fix global under- or over-confidence without retraining, and controls generation randomness in Section 4.
 
 ### Label Smoothing
 
-I retrained both models under identical GD budgets while varying label smoothing $\varepsilon \in \{0.0, 0.01, 0.05, 0.1, 0.2\}$, always evaluating unsmoothed cross-entropy on validation:
+Retraining both models with the same GD budgets for $\varepsilon \in \{0.0, 0.01, 0.05, 0.1, 0.2\}$ and evaluating unsmoothed validation NLL:
 
 | Tokenizer | $\varepsilon$ | Smoothed train loss | Unsmoothed train NLL | Unsmoothed val NLL | Val PPL | Max $|W_{i,j}|$ | Min prob (seen rows) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -358,47 +305,32 @@ I retrained both models under identical GD budgets while varying label smoothing
 
 ![Unsmoothed validation NLL and max logit magnitude vs. label smoothing](results/section3/label_smoothing.png)
 
-- **Hypothesis:** Label smoothing should keep logits bounded and lift the minimum predicted probability floor, while costing a small amount of unsmoothed validation NLL if the baseline model is not overfitting.
-- **Theoretical expectation:** With $\varepsilon > 0$, the exact optimum is $(1 - \varepsilon)\hat{P}_{\text{MLE}} + \frac{\varepsilon}{V}$, which is strictly positive everywhere (at least $\varepsilon / V$ on every entry). That gives a unique finite optimum up to row-wise shifts, preventing logits from diverging to $\pm\infty$.
-- **Empirical result:** On both models, raising $\varepsilon$ from 0.00 to 0.20 monotonically shrinks $\max |W_{i,j}|$ (8.01 $\to$ 5.29 char; 10.53 $\to$ 8.29 word) and raises the minimum probability on seen rows by roughly an order of magnitude (1.81e-4 $\to$ 2.94e-3 char; 2.45e-5 $\to$ 2.00e-4 word). Unsmoothed validation NLL increases monotonically with $\varepsilon$ (2.5150 $\to$ 2.6259 char; 3.6120 $\to$ 3.7889 word).
-- **Why validation NLL rises instead of falling:** Unlike large neural networks that memorize noisy training targets, a bigram model trained with finite-step GD on hundreds of thousands of pairs is not overconfident. Unseen-pair rates are already tiny (0.14% char, 0.38% capped word), so pulling probability mass uniformly toward all $V$ tokens (including `<BOS>` and impossible character combinations) costs more likelihood on common transitions than it saves on rare ones.
-- **NLP takeaway:** Label smoothing guarantees bounded logits and non-zero probabilities (like a uniform interpolation term over the vocabulary), but it helps generalization mainly when a model would otherwise overfit its training targets.
+My hypothesis was that label smoothing would cap logit growth and raise the minimum probability floor, while hurting unsmoothed validation NLL slightly if the bigram isn't overfitting. Theoretically, any $\varepsilon > 0$ shifts the optimum to $(1 - \varepsilon)\hat{P}_{\text{MLE}} + \frac{\varepsilon}{V} \ge \frac{\varepsilon}{V}$, giving a finite unique optimum (up to row shifts) so logits cannot diverge. Empirically, raising $\varepsilon$ from 0 to 0.20 shrinks $\max |W_{i,j}|$ (8.01 $\to$ 5.29 char; 10.53 $\to$ 8.29 word) and lifts the minimum seen-row probability by ~10×, while unsmoothed validation NLL increases monotonically (2.5150 $\to$ 2.6259 char; 3.6120 $\to$ 3.7889 word). Unlike large neural networks that overfit training targets, a finite-step bigram has very low unseen-pair rates (0.14% char, 0.38% capped word), so spreading probability uniformly across all $V$ tokens costs more on common transitions than it saves on rare ones. In NLP, label smoothing is mainly helpful to keep logits bounded and curb overconfidence in over-parameterized models.
 
-### Reproducing Section 3
-
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec03_softmax_bigram.py
-```
-
-Raw tables, `summary.json`, and all five PNG figures are saved under `results/section3/`.
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec03_softmax_bigram.py` (outputs in `results/section3/`).
 
 ---
 
 ## 4. Text Generation and Decoding
 
-### Decoding Setup and Special-Token Handling
+### Decoding Setup
 
-I implemented all six decoding strategies in `src/probabilistic_lm/decoding.py` behind a single `make_logit_fn(model)` adapter that returns next-token logits for any history. `SoftmaxBigramModel` returns its raw row `W[ctx]` directly, matching neural language models; `NGramModel` converts its sparse probability distribution into `log(p)` with `-inf` for zero-probability entries. Any custom callable works the same way, which I use for the small brute-force counterexample below.
-
-At each step $t$, I compute untempered, unmasked log-probabilities $\log P_{\text{model}}(w \mid \text{prompt}, w_{<t})$ via `log_softmax` so every strategy is scored under the same sequence objective:
+I implemented all six decoding methods in `src/probabilistic_lm/decoding.py` behind `make_logit_fn(model)` (raw `W[ctx]` for `SoftmaxBigramModel`, `log(p)` with `-inf` for zeros on `NGramModel`, or any custom callable). Every strategy is scored on the exact same untempered, unmasked sequence log-probability:
 
 $$S(w_{1:L}) = \sum_{t=1}^{L} \log P_{\text{model}}(w_t \mid \text{prompt}, w_{<t})$$
 
-Before choosing or sampling a token, `mask_logits` sets disallowed tokens to $-\infty$: `<BOS>` is always banned, `<UNK>` is suppressed by default (`ban_unk=True`), and `<EOS>` is banned while `step < min_new_tokens`. The six strategies then operate on the masked logits (or masked log-probabilities) $z_t$:
-
+Before selection or sampling, `mask_logits` sets disallowed tokens to $-\infty$ (`<BOS>` always banned, `<UNK>` banned by default, `<EOS>` banned while `step < min_new_tokens`). On the masked logits $z_t$:
 - **Greedy:** $\hat{w}_t = \arg\max_w z_{t,w}$.
-- **Beam Search (width $B$):** keeps the top-$B$ partial sequences ranked by length-normalized score $S(w_{1:t}) / t^{\gamma}$ ($\gamma = 0$ for standard unnormalized sum and $\gamma = 1$ for mean log-probability per token). Finished beams that emit `<EOS>` remain in the pool without expanding further.
-- **Random Sampling:** draws $w_t \sim \text{softmax}(z_t)$ ($T = 1$).
-- **Temperature Sampling ($T > 0$):** draws $w_t \sim p_T$, where $p_T = \text{softmax}(z_t / T)$. For count n-gram models, this is identical to $p_T(w) \propto P(w \mid w_{<t})^{1/T}$.
-- **Top-$k$ Sampling:** keeps the $k$ highest-probability tokens $V_k$ and renormalizes $p_{\text{top-}k}(w) = p_T(w)\mathbf{1}[w \in V_k] / \sum_{j \in V_k} p_T(j)$.
-- **Top-$p$ (Nucleus) Sampling:** sorts tokens by descending probability, keeps the smallest prefix $V_p = \{w_{(1)}, \dots, w_{(r^*)}\}$ with $\sum_{i=1}^{r^*} p_T(w_{(i)}) \ge p$, and renormalizes over $V_p$.
+- **Beam Search (width $B$):** keeps the top-$B$ partial sequences ranked by $S(w_{1:t}) / t^{\gamma}$ ($\gamma = 0$ unnormalized sum, $\gamma = 1$ mean per token).
+- **Random / Temperature Sampling:** draws $w_t \sim p_T = \text{softmax}(z_t / T)$ ($T = 1$ for Random).
+- **Top-$k$ Sampling:** keeps the top $k$ tokens under $p_T$ and renormalizes.
+- **Top-$p$ (Nucleus) Sampling:** keeps the smallest sorted prefix with cumulative mass $\ge p$ under $p_T$ and renormalizes.
 
-For the main same-prompt, same-length comparison, I set `min_new_tokens = max_new_tokens = L` so every method produces the exact same length ($L = 160$ characters for the character trigram, $L = 50$ tokens for the word bigram) from the in-vocabulary prompt `"ROMEO:\n"`.
+For the fair same-length comparison, I set `min_new_tokens = max_new_tokens = L` ($L = 160$ chars for char trigram, $L = 50$ tokens for word bigram) starting from `"ROMEO:\n"`.
 
 ### Brute-Force Optimality Counterexample
 
-To show that Greedy and limited-width Beam Search can miss the global optimum, `build_counterexample_model()` defines a 3-token (`a`, `b`, `c`), 2-step Markov model: step 1 has distribution $[0.40, 0.35, 0.25]$, while step 2 gives $[0.35, 0.35, 0.30]$ after `a`, $[0.50, 0.25, 0.25]$ after `b`, and $[0.90, 0.05, 0.05]$ after `c`. `brute_force_decode` enumerates all $3^2 = 9$ sequences (probabilities sum to 1.0000):
+`build_counterexample_model()` defines a 3-token (`a`, `b`, `c`), 2-step Markov model: step 1 has probabilities $[0.40, 0.35, 0.25]$, and step 2 has $[0.35, 0.35, 0.30]$ after `a`, $[0.50, 0.25, 0.25]$ after `b`, and $[0.90, 0.05, 0.05]$ after `c`. Enumerating all $3^2 = 9$ sequences (probabilities sum to 1.0000):
 
 | Sequence | Exact probability $P(w_1, w_2)$ | Log-probability | Selected by |
 | --- | ---: | ---: | --- |
@@ -414,15 +346,11 @@ To show that Greedy and limited-width Beam Search can miss the global optimum, `
 
 ![Brute-force enumeration showing Greedy < Beam(2) < Global Optimum](results/section4/counterexample.png)
 
-- **Hypothesis:** Picking the highest-probability token early should trap Greedy and a narrow beam once a slightly less likely prefix leads to a much stronger next token.
-- **Theoretical expectation:** Greedy only sees step 1 (`a` = 0.40 > `b` = 0.35 > `c` = 0.25), so it commits to `a` and caps itself at 0.1400. Beam($B = 2$) keeps `a` and `b` but prunes `c`, capping itself at 0.1750. Only $B \ge 3$ (or brute-force enumeration) keeps `c` alive to reach 0.2250.
-- **Empirical result:** Exact enumeration matches the prediction strictly: $P(\text{Greedy: aa}) = 0.1400 < P(\text{Beam(2): ba}) = 0.1750 < P(\text{Beam(3)/Brute-force: ca}) = 0.2250$.
-- **Why they differ:** Decoding searches over $V^L$ paths rather than maximizing one step at a time. Both Greedy and Beam Search prune low-probability prefixes before seeing the stronger transitions that follow them.
-- **NLP takeaway:** With vocabularies of tens of thousands of tokens, exact search is intractable ($V^L$ blows up immediately). Beam Search improves on Greedy in practice, yet it remains a heuristic with no optimality guarantee whenever the optimal path is pruned early.
+My hypothesis was that committing to the top token at step 1 would trap both Greedy and a narrow beam before seeing a much stronger step-2 transition. Theoretically, Greedy keeps only `a` (0.40) and caps out at 0.1400, Beam($B=2$) keeps `a` and `b` but prunes `c` (capping at 0.1750), and only $B \ge 3$ or brute force keeps `c` alive to find `ca` (0.2250). Exact enumeration matches this hierarchy strictly: $0.1400 < 0.1750 < 0.2250$. Because full search over $V^L$ sequences is intractable for real vocabularies, NLP systems rely on Beam Search as a heuristic—it beats Greedy often, but gives no optimality guarantee once an optimal prefix is pruned early.
 
 ### Six-Strategy Comparison and Probability vs. Perceived Quality
 
-I ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on my best validation-tuned Bayesian models from Section 2: character trigram ($\alpha = 0.1$, $L = 160$) and word bigram ($\alpha = 0.001$, $L = 50$). Stochastic methods are averaged over 20 fixed seeds (42–61). As a reference point, I also scored the first $L$ tokens of real validation passages with length $\ge L$ ($n = 213$ for char, $n = 267$ for word). Note that this validation baseline is only an approximate anchor: real passages start from `<BOS>` and may contain `<UNK>`, whereas generated continuations start from `"ROMEO:\n"` with `<BOS>`, `<UNK>`, and `<EOS>` banned.
+I compared all six families on my best validation-tuned Section 2 Bayesian models: character trigram ($\alpha = 0.1$, $L = 160$) and word bigram ($\alpha = 0.001$, $L = 50$), averaging stochastic methods over 20 seeds (42–61). As an approximate reference, I also scored the first $L$ tokens of real validation passages with length $\ge L$ ($n = 213$ char, $n = 267$ word; note that real passages start from `<BOS>` and may contain `<UNK>`, while generated text starts from `"ROMEO:\n"` with `<BOS>`/`<UNK>`/`<EOS>` banned).
 
 | Model | Strategy | Mean $\log P$ | Mean NLL / tok | Distinct-1 | Distinct-2 | Distinct-3 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -449,7 +377,7 @@ I ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on my best va
 | Word bigram | Temp ($T=1.5$) | −466.01 | 9.3202 | 0.982 | 0.999 | 1.000 |
 | Word bigram | *Real val (n = 267)* | — | *4.1427* | *0.503* | *0.897* | *0.964* |
 
-Sample outputs from `"ROMEO:\n"` (`SEED = 42`; full outputs for all 36 settings are in `results/section4/samples.json`):
+Sample continuations from `"ROMEO:\n"` (`SEED = 42`; all 36 settings are in `results/section4/samples.json`):
 
 - **Char trigram, Greedy:** `The the the the the the the the the the the the the the the ...`
 - **Char trigram, Beam ($B=5$):** `And the the the the the the the the the the the the the the ...`
@@ -463,21 +391,17 @@ Sample outputs from `"ROMEO:\n"` (`SEED = 42`; full outputs for all 36 settings 
 - **Word bigram, Top-$k$ ($k=20$):** `A it the me, my your be to the that of his to the not for of to my not be and with and I`
 - **Word bigram, Top-$p$ ($p=0.8$):** `Shall enough.\nWhilejudgestain'd are further:\nA one Murderer:\nWhat,\nFrom no my ELIZABETH:\n...`
 
-Some high-temperature and random word-bigram outputs glue words together (`Whilejudgestain'd`, `Elevendemesnespates...`) because whitespace is its own token in my lossless word tokenizer (Section 1); sampling from a flattened tail lets the model jump straight from one word to another without emitting `" "` in between.
+High-temperature and random word-bigram outputs occasionally glue words together (`Whilejudgestain'd`, `Elevendemesnespates...`) because whitespace is a separate token in my word tokenizer, so sampling from a flattened tail can jump from word to word without picking `" "` in between.
 
 ![Mean NLL per token vs. Distinct-3 across decoding strategies](results/section4/prob_vs_diversity.png)
 
 ![Temperature, Top-k, and Top-p sweeps showing Distinct-3 and Mean NLL](results/section4/parameter_sweeps.png)
 
-- **Hypothesis:** High-probability decoding (Greedy and Beam) should produce low NLL but repetitive text, high-temperature sampling should push diversity into incoherence, and moderate Top-$k$ or Top-$p$ sampling should land closest to real Shakespeare text.
-- **Theoretical expectation:** Real text sits inside a moderate probability band rather than at the global mode. Under a Markov model, once a high-probability cycle exists (`"the "` $\to$ `"the "`), maximizing $\sum \log P$ prefers repeating that cycle forever, whereas flattening logits ($T > 1$) pushes mass onto rare tail tokens.
-- **Empirical result:** On character trigram, Greedy (NLL 1.0098, Distinct-3 0.032) and Beam ($B = 5$, NLL 1.0040, Distinct-3 0.044) get roughly half the NLL of real Shakespeare validation text (NLL 2.0441, Distinct-3 0.897), yet immediately loop on `"the the the ..."`. Even on real data, `beam_b2` and `beam_b3` score slightly worse than Greedy (1.0105 vs. 1.0098) because `"That"` crowds `"The "` off the beam early and pays a slightly higher opening prefix cost before entering the same `"the "` cycle as Greedy. On word bigram, Greedy and all tested beam widths ($B = 2, 3, 5$) collapse to the exact same `"And the the the ..."` loop (NLL 1.7116, Distinct-3 0.062, vs. real 4.1427 and 0.964). At the other extreme, $T = 1.5$ hits Distinct-3 0.983 (char) and 1.000 (word) with unreadable output (NLL 3.1294 and 9.3202). Top-$p$ ($p = 0.9$) lands close to real Shakespeare on both metrics: NLL 1.8180 / Distinct-3 0.877 for char and NLL 4.2856 / Distinct-3 0.981 for word.
-- **Why sequence probability diverges from perceived quality:** High-probability text under a language model is predictable rather than informative. Natural dialogue constantly introduces unexpected words, names, and clause boundaries, which keeps per-token loss moderate (around 2.0 nats char, 4.1 nats word). Maximizing joint probability instead settles into the cheapest self-reinforcing loop, while finite smoothing mass across 12,897 word types makes raw random sampling (NLL 5.5344) wander into the tail too often.
-- **NLP takeaway:** Because maximizing sequence probability rewards degenerate repetition rather than readable text, modern LLMs rely on Nucleus (Top-$p$) and Top-$k$ sampling to cut off the unreliable long tail while keeping enough randomness to stay near human writing's entropy and diversity band.
+I expected Greedy and Beam Search to get very low NLL but collapse into repetition, high temperature to produce gibberish, and moderate Top-$k$ / Top-$p$ to land closest to real text. That matches theory—maximizing $\sum \log P$ under a Markov model gets trapped in the cheapest high-probability cycle (`"the "` $\to$ `"the "`), whereas real writing stays in a moderate probability band with steady surprise. Empirically, Greedy and Beam get roughly half the NLL of real Shakespeare (1.00–1.01 vs. 2.04 char; 1.71 vs. 4.14 word) while collapsing to Distinct-3 of 0.03–0.06 (`"the the the ..."`). Interestingly, char `beam_b2` and `beam_b3` even score slightly worse than Greedy (1.0105 vs. 1.0098) because `"That"` crowds `"The "` off the beam early and pays a slightly higher prefix cost before falling into the same `"the "` loop. At the other end, $T = 1.5$ hits Distinct-3 of 0.983–1.000 with unreadable text, while Top-$p$ ($p = 0.9$) sits right near real validation text on both models (NLL 1.8180 / d3 0.877 char; NLL 4.2856 / d3 0.981 word). This is why open-ended NLP generation uses Nucleus (Top-$p$) and Top-$k$ sampling to trim the noisy long tail without collapsing to repetitive modes.
 
-### Unconstrained `<EOS>` and Beam Search Length Bias
+### Unconstrained `<EOS>` and Beam Length Bias
 
-To observe how `<EOS>` interacts with decoding when `min_new_tokens = 0` and `stop_on_eos = True`, I ran Greedy, unnormalized Beam ($B = 5$, $\gamma = 0$), length-normalized Beam ($B = 5$, $\gamma = 1$), and Random Sampling (20 seeds) from `"ROMEO:\n"` up to the same maximum lengths:
+Running with `min_new_tokens = 0` and `stop_on_eos = True` from `"ROMEO:\n"` up to the same max lengths (20 seeds for Random):
 
 | Model | Strategy | Mean length | `<EOS>` hit rate | Mean total $\log P$ | Mean NLL / tok |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -490,41 +414,25 @@ To observe how `<EOS>` interacts with decoding when `min_new_tokens = 0` and `st
 | Word bigram | Beam ($B=5$, $\gamma=1$) | 50.0 | 0% | −85.58 | 1.7116 |
 | Word bigram | Random ($T=1.0$) | 37.85 | 45% | −203.04 | 5.0644 |
 
-- **Hypothesis:** In general, unnormalized Beam Search favors shorter sequences because every added token adds a non-positive term $\log P \le 0$.
-- **Theoretical expectation:** Whenever `<EOS>` carries competitive probability early on, unnormalized Beam ($\gamma = 0$) terminates sooner than length-normalized Beam ($\gamma = 1$), which my unit test in `tests/test_decoding.py` verifies directly on a tiny 5-token model (`[EOS]` vs. `[A, A, A, A]`).
-- **Empirical result:** From `"ROMEO:\n"` on Tiny Shakespeare, neither Greedy nor either Beam variant ever hits `<EOS>` (0% across both models), whereas Random Sampling stops early on 85% of char trials (mean length 85.55) and 45% of word trials (mean length 37.85).
-- **Why Greedy and Beam never stopped here:** Because `split_passages` kept each blank-line separator attached to its passage, almost every `<EOS>` follows `"\n\n"`: $P(\text{<EOS>} \mid \text{"\textbackslash n\textbackslash n"}) = 0.9985$ (char) and 0.9978 (word), whereas after `":\n"` or `"the "` it is virtually zero (1.42e-5 and 4.31e-6 for char; 4.71e-8 and 7.06e-9 for word, logged under `eos_diagnostics` in `results/section4/summary.json`). Greedy and Beam fall straight into the `"the the ..."` loop and never emit `"\n\n"`, whereas Random Sampling occasionally hits `"\n\n"` and then immediately picks `<EOS>`.
-- **NLP takeaway:** Whether `<EOS>` length bias triggers depends on the model's learned end-of-sequence probabilities. Standard decoders still keep `min_new_tokens` and length normalization available so sequence lengths stay comparable across strategies and early `<EOS>` truncation cannot dominate when `<EOS>` is probable.
+In theory, unnormalized Beam Search ($\gamma = 0$) prefers shorter sequences because every extra token adds a negative $\log P$ (which `tests/test_decoding.py` verifies on a 5-token toy model where $\gamma = 0$ picks `[EOS]` while $\gamma = 1$ picks `[A, A, A, A]`). On Tiny Shakespeare from `"ROMEO:\n"`, however, neither Greedy nor Beam ever hits `<EOS>` (0%), while Random stops on 85% of char runs and 45% of word runs. That happens because `split_passages` kept blank lines attached to each passage, so almost every `<EOS>` follows `"\n\n"`: $P(\text{<EOS>} \mid \text{"\textbackslash n\textbackslash n"}) = 0.9985$ (char) and 0.9978 (word), while after `":\n"` or `"the "` it is near zero (1.42e-5 / 4.31e-6 char; 4.71e-8 / 7.06e-9 word). Greedy and Beam stay stuck in `"the the ..."` and never generate `"\n\n"`, whereas Random occasionally emits `"\n\n"` and then terminates immediately. In practice, decoders still include `min_new_tokens` and length normalization to prevent early truncation whenever `<EOS>` has non-trivial probability.
 
-### Reproducing Section 4
-
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec04_decoding.py
-```
-
-Raw outputs (`counterexample.csv`, `comparison.csv`, `eos_length_bias.csv`, `samples.json`, `summary.json`) and all three PNG figures are saved under `results/section4/`.
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec04_decoding.py` (outputs in `results/section4/`).
 
 ---
 
 ## 5. Evaluation Metrics and Context Shift
 
-### Metric Definitions and Design Choices
+### Metric Definitions
 
-I implemented the Section 5 evaluation metrics in `src/probabilistic_lm/evaluation.py` and the Teacher Forcing vs. Autoregressive context-shift diagnostics in `src/probabilistic_lm/context_shift.py`, evaluating all models strictly on the validation split (722 passages, 104,802 raw UTF-8 bytes) while keeping the 723-passage test split untouched for Sections 7 and 8. A single adapter `make_prob_fn(model)` wraps `NGramModel` (padding $P(\text{<BOS>}) = 0$), `SoftmaxBigramModel`, and toy callables so every model returns full length-$V$ probability vectors $p_t = P(\cdot \mid h_t)$.
+I implemented the evaluation metrics in `src/probabilistic_lm/evaluation.py` and the Teacher Forcing vs. Autoregressive rollout diagnostics in `src/probabilistic_lm/context_shift.py`, evaluating all models on the validation split only (722 passages, 104,802 UTF-8 bytes) so the 723-passage test split remains untouched for Sections 7–8. A `make_prob_fn(model)` wrapper converts `NGramModel` (padding $P(\text{<BOS>}) = 0$), `SoftmaxBigramModel`, and callables into length-$V$ probability vectors $p_t$.
 
-At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appended as the final target), I compute:
+At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appended), I compute:
+- **NLL (nats):** $-\frac{1}{N}\sum_{t=1}^N \ln p_t(y_t)$, **Cross-Entropy (bits/tok):** $H = \text{NLL}/\ln 2$, and **Perplexity:** $\text{PPL} = e^{\text{NLL}} = 2^H$.
+- **Bits per Byte (BPB):** $\frac{\sum_d N_d H_d}{\sum_d B_d}$, where $B_d = \text{len}(\text{raw\_text}_d.\text{encode}(\text{"utf-8"}))$. `is_lossless` and `bits_per_byte` reject any `<UNK>` token or round-trip mismatch with a `ValueError`.
+- **Top-1 and Top-5 accuracy:** expected Top-$k$ credit under uniform random tie-breaking via `top_k_accuracy_step`. If $n_{\text{greater}}$ tokens strictly beat $p_t(y_t)$ and $n_{\text{equal}}$ tie it, the step scores $1$ if $n_{\text{greater}} + n_{\text{equal}} \le k$, $0$ if $n_{\text{greater}} \ge k$, and $(k - n_{\text{greater}}) / n_{\text{equal}}$ otherwise. That way a uniform unseen context over $V - 1$ tokens scores $k / (V - 1)$ instead of awarding free hits to low frequency-sorted IDs.
+- **Multi-class Brier score ($\in [0, 2]$):** $\frac{1}{N}\sum_{t=1}^N \sum_{j=0}^{V-1}(p_t(j) - \mathbf{1}[j = y_t])^2$.
 
-- **Negative log-likelihood (nats):** $\text{NLL} = -\frac{1}{N}\sum_{t=1}^N \ln p_t(y_t)$.
-- **Cross-entropy (bits/token):** $H = -\frac{1}{N}\sum_{t=1}^N \log_2 p_t(y_t) = \text{NLL} / \ln 2$.
-- **Perplexity:** $\text{PPL} = \exp(\text{NLL}) = 2^H$.
-- **Bits per Byte (BPB):** $\text{BPB} = \frac{\sum_d N_d H_d}{\sum_d B_d}$, where $B_d = \text{len}(\text{raw\_text}_d.\text{encode}(\text{"utf-8"}))$. The `is_lossless` and `bits_per_byte` helpers reject any `<UNK>` token or decode mismatch with a `ValueError`.
-- **Top-1 and Top-5 accuracy:** expected Top-$k$ credit under uniform random tie-breaking via `top_k_accuracy_step`. If $n_{\text{greater}}$ tokens strictly beat $p_t(y_t)$ and $n_{\text{equal}}$ tokens tie $p_t(y_t)$, the step scores $1$ when $n_{\text{greater}} + n_{\text{equal}} \le k$, $0$ when $n_{\text{greater}} \ge k$, and $(k - n_{\text{greater}}) / n_{\text{equal}}$ when ties straddle $k$ (so a uniform distribution over $V - 1$ targets always scores $k / (V - 1)$, independent of frequency-sorted token IDs).
-- **Multi-class Brier score ($\in [0, 2]$):** $\text{BS} = \frac{1}{N}\sum_{t=1}^N \sum_{j=0}^{V-1}(p_t(j) - \mathbf{1}[j = y_t])^2 = \frac{1}{N}\sum_{t=1}^N \big(\|p_t\|_2^2 - 2p_t(y_t) + 1\big)$.
-
-For $D$ passages where document $d$ has $N_d$ predicted tokens and mean metric $m_d$, I report token-level averages ($\sum_d N_d m_d / \sum_d N_d$) and document-level averages ($\frac{1}{D}\sum_d m_d$) separately. Official document-level perplexity is $\exp(\overline{\text{NLL}}_{\text{doc}})$ (the geometric mean of per-document perplexities). I also record the arithmetic mean and median of per-document $\text{PPL}_d$ to quantify Jensen's inequality and outlier sensitivity.
-
-I evaluated seven models trained on the training split only: character unigram, bigram, and trigram Bayesian models ($\alpha = 0.1$), the full-batch GD character Softmax bigram (1,000 steps, `lr = 20.0`), and word unigram, bigram, and trigram Bayesian models ($\alpha = 0.001$).
+Token-level averages weight each passage by its token count $N_d$, while document-level averages weight all $D$ passages equally. Official document-level perplexity is $\exp(\overline{\text{NLL}}_{\text{doc}})$ (geometric mean), alongside the arithmetic mean and median of per-document $\text{PPL}_d$ to check Jensen's inequality. I evaluated seven training-only models: character 1/2/3-gram Bayesian ($\alpha = 0.1$), GD character Softmax bigram (1,000 steps, `lr = 20.0`), and word 1/2/3-gram Bayesian ($\alpha = 0.001$).
 
 ### Full-Validation Metrics and Document- vs. Token-Level Averages
 
@@ -538,19 +446,15 @@ I evaluated seven models trained on the training split only: character unigram, 
 | Word bigram | 4.1688 | 4.0552 | 6.0142 | 64.63 | 57.69 | 141.56 | 55.79 | 0.419 | 0.552 | 0.6643 | 0.6429 |
 | Word trigram | 4.5877 | 4.4905 | 6.6187 | 98.27 | 89.16 | 227.39 | 87.44 | 0.414 | 0.551 | 0.6889 | 0.6776 |
 
-Every model satisfies $H = \text{NLL}/\ln 2$, $\text{PPL} = \exp(\text{NLL})$, and $\text{BS} \in [0, 2]$. `char_softmax_bigram` matches Section 3's validation NLL (2.5150) and nearly matches `char_bigram_bayes` on Top-1 (0.264), Top-5 (0.656), and Brier score (0.8528 vs. 0.8526). With order-invariant tie-breaking, `word_bigram_bayes` stays ahead of `word_trigram_bayes` on every metric (NLL 4.1688 vs. 4.5877, Brier 0.6643 vs. 0.6889, Top-1 0.419 vs. 0.414, and Top-5 0.552 vs. 0.551): seen trigram contexts sharpen common continuations, while the 9.39% unseen word-trigram contexts (measured in Section 2) fall back to uniform $1/12,896$ and receive only $5/12,896$ Top-5 credit instead of arbitrary low-ID hits.
+`char_softmax_bigram` matches Section 3's validation NLL (2.5150) and nearly ties `char_bigram_bayes` on Top-1 (0.264), Top-5 (0.656), and Brier score (0.8528 vs. 0.8526). With tie-aware Top-$k$, `word_bigram_bayes` beats `word_trigram_bayes` across every metric because the trigram's 9.39% unseen contexts fall back to uniform $1/12,896$ and earn only $5/12,896$ Top-5 credit.
 
 ![Token-level vs. document-level metrics and per-document NLL vs. passage length](results/section5/doc_vs_token_metrics.png)
 
-- **Hypothesis:** Token-level and document-level averages should diverge whenever passage lengths vary, and the arithmetic mean of document perplexities should exceed $\exp(\overline{\text{NLL}}_{\text{doc}})$.
-- **Theoretical expectation:** Token weighting gives a 500-token monologue 50× the weight of a 10-token reply, while document weighting treats both equally. By Jensen's inequality for the convex function $\exp(\cdot)$, $\frac{1}{D}\sum_{d=1}^D \exp(\text{NLL}_d) \ge \exp\!\left(\frac{1}{D}\sum_{d=1}^D \text{NLL}_d\right)$, with strict inequality whenever document NLLs vary.
-- **Empirical result:** For unigrams, document NLL is higher than token NLL (3.5227 vs. 3.3341 char; 4.9705 vs. 4.8425 word) because short passages have higher unigram loss (`len_nll_corr` = −0.519 char, −0.194 word, logged in `results/section5/summary.json`). For word bigram and trigram, the sign flips (4.0552 vs. 4.1688 bigram; 4.4905 vs. 4.5877 trigram; bigram `len_nll_corr` = +0.115). On perplexity, Jensen's gap is huge for sparse word models: word bigram has `doc_ppl_geom` 57.69 (close to median 55.79) vs. `doc_ppl_arith` 141.56 (2.45× higher); word trigram jumps from 89.16 to 227.39 (2.55× higher).
-- **Why they differ:** Short passages produce noisier per-document averages (visible in the bottom-right scatter). Under unigrams, short replies and speaker cues carry a higher fraction of rare capitalized names with little dilution from common words. Under conditional models, short passages get a higher share of predictable `<EOS>` and whitespace transitions, yet a single short passage with an unexpected word produces a massive raw $\text{PPL}_d$ that dominates the arithmetic mean.
-- **NLP takeaway:** Always average losses in log-space before exponentiating to perplexity, and report both token-level and document-level averages when document lengths vary widely. Using an arithmetic mean of per-document perplexities lets a handful of short outliers dictate the benchmark score.
+I expected token-level and document-level averages to differ whenever passage lengths vary, and the arithmetic mean of document perplexities to exceed $\exp(\overline{\text{NLL}}_{\text{doc}})$ by Jensen's inequality ($\frac{1}{D}\sum \exp(\text{NLL}_d) \ge \exp(\frac{1}{D}\sum \text{NLL}_d)$). Empirically, both effects are clear: for unigrams, short passages have higher loss (`len_nll_corr` = −0.519 char, −0.194 word) because rare speaker names are less diluted, pushing `doc_nll > tok_nll` (3.5227 vs. 3.3341 char; 4.9705 vs. 4.8425 word). For conditional word models, the sign flips (`len_nll_corr` = +0.115 on word bigram, `doc_nll` 4.0552 < `tok_nll` 4.1688) because short passages have a larger share of predictable `<EOS>` and whitespace transitions. Jensen's gap is also huge on sparse word models: word bigram `doc_ppl_arith` (141.56) is 2.45× its geometric mean (57.69, close to median 55.79), and word trigram jumps 2.55× (89.16 $\to$ 227.39) from a handful of short outlier passages. In NLP evaluation, you should always average losses in log-space before exponentiating and report both token-level and document-level averages when document lengths vary widely.
 
 ### Bits per Byte and the Lossless Tokenization Rule
 
-On the full 722-passage validation set (104,802 UTF-8 bytes), character tokenization has 0 `<UNK>` tokens (100% lossless), whereas word tokenization produces 1,519 `<UNK>` tokens across 541 passages (`unk_docs = 541` in `results/section5/summary.json`), which is 3.51% of the 43,224 non-`<EOS>` word tokens (43,946 predicted steps including the 722 `<EOS>` targets). Calling `evaluate_passages(..., require_bpb=True)` on `word_bigram_bayes` raises `ValueError: BPB requires lossless tokenization with zero <UNK> tokens`.
+On the full 722-passage validation split (104,802 UTF-8 bytes), character tokenization has 0 `<UNK>` tokens (100% lossless), whereas word tokenization emits 1,519 `<UNK>` tokens across 541 passages (3.51% of the 43,224 non-`<EOS>` word tokens; 43,946 predicted steps including 722 `<EOS>` targets). Calling `evaluate_passages(..., require_bpb=True)` on `word_bigram_bayes` raises `ValueError: BPB requires lossless tokenization with zero <UNK> tokens`.
 
 | Model | Full val BPB (722 docs, 104,802 B) | Doc BPB (722 docs) | Zero-`<UNK>` subset BPB (181 docs, 13,364 B) | Subset token PPL |
 | --- | ---: | ---: | ---: | ---: |
@@ -562,19 +466,15 @@ On the full 722-passage validation set (104,802 UTF-8 bytes), character tokeniza
 | Word bigram | *N/A (lossy: 3.51% `<UNK>`)* | — | **2.0476** | 26.83 |
 | Word trigram | *N/A (lossy: 3.51% `<UNK>`)* | — | 2.1553 | 31.90 |
 
-The secondary subset keeps only the 181 validation passages (25.1% of documents, 12.8% of bytes) where word tokenization has zero `<UNK>` tokens. Those passages are much shorter than the full validation set: mean length 73.8 bytes (median 57.0) vs. 145.2 bytes (median 84.5) overall. Because this subset filters out rare words and longer speeches, it is selection-biased and is not a valid full-corpus benchmark.
+To see how char and word BPB behave when both are genuinely lossless on identical raw bytes, I also ran a secondary check on the 181 validation passages (25.1% of docs, 12.8% of bytes) that have zero word `<UNK>` tokens. Because those passages are much shorter than average (mean 73.8 B / median 57.0 B vs. 145.2 B / 84.5 B overall) and exclude rare words, this subset is selection-biased and is not a full-corpus benchmark.
 
 ![Full-validation lossless char BPB vs. secondary zero-UNK subset comparison](results/section5/bpb_comparison.png)
 
-- **Hypothesis:** Raw token-level perplexity should favor character models unfairly because each character covers fewer bytes, whereas lossless BPB on identical raw text should put word and character models on the same scale.
-- **Theoretical expectation:** BPB measures exact compression cost in bits per UTF-8 byte: $\text{BPB} = H \cdot (N / B)$. Comparing two lossless tokenizers on the same byte string makes their BPB directly comparable; allowing `<UNK>` breaks the bound because a single `<UNK>` token hides arbitrarily many rare bytes.
-- **Empirical result:** On the full validation set, only character models qualify for BPB, with `char_trigram_bayes` reaching 2.9447 BPB (matching $2.9246 \times 105{,}524 / 104{,}802 = 2.9447$). On the 181 zero-`<UNK>` passages where both tokenizers are lossless on identical bytes, the ranking flips: `word_bigram_bayes` looks 4.5× worse on token PPL (26.83 vs. 5.96), yet beats `char_trigram_bayes` on BPB (2.0476 vs. 2.6104). Even `word_trigram_bayes` (2.1553 BPB) beats char trigram.
-- **Why they differ:** A word step predicts about 2.4 bytes on average ($104{,}802 / 43{,}224$), while a character step predicts 1 byte. Token PPL ignores that unit difference and makes word models look artificially worse. Conversely, comparing BPB on the full set with `<UNK>` would be invalid because `<UNK>` skips the cost of spelling unseen names and rare words.
-- **NLP takeaway:** Never compare token-level perplexity across different tokenizers, and never compute BPB with `<UNK>`. Modern LLMs use byte-level BPE with UTF-8 fallback so tokenization has zero `<UNK>` tokens and BPB stays valid on any text.
+My hypothesis was that token perplexity unfairly favors character models (1 byte per token vs. ~2.4 bytes per word token), while lossless BPB on identical bytes would put both tokenizers on one fair compression scale ($\text{BPB} = H \cdot N / B$). On full validation, only character models are valid for BPB, with `char_trigram_bayes` reaching 2.9447 BPB—slightly above its 2.9246 char CE even on pure ASCII because `include_eos=True` adds 722 `<EOS>` targets ($2.9246 \times 105{,}524 / 104{,}802 = 2.9447$). On the 181 lossless passages, the ranking flips completely: `word_bigram_bayes` looks 4.5× worse on token PPL (26.83 vs. 5.96) yet beats `char_trigram_bayes` on BPB (2.0476 vs. 2.6104), and `word_trigram_bayes` (2.1553) beats it too. Computing BPB when `<UNK>` is present would cheat because `<UNK>` collapses unseen names and rare words into one token instead of paying to spell them. That is why modern LLMs use byte-level BPE with UTF-8 fallback so tokenization is always lossless and BPB stays comparable across tokenizers.
 
 ### Teacher Forcing vs. Autoregressive Rollout and Context Shift
 
-To measure exposure bias, I took all validation passages with length $\ge m + H$ (540 passages for char with $m = 20, H = 30$; 392 passages for word with $m = 10, H = 20$) and rolled out each model under Teacher Forcing (TF), AR-Greedy, AR-Random ($T = 1.0$), and AR-Top-$p$ ($p = 0.9$) with `SEED = 42`. All true-token metrics (`true_nll`, `true_brier`, `true_top1`, `true_top5`) evaluate the raw model distribution $P(\cdot \mid h_t)$ against the ground-truth next token so every metric scores the same distribution and step 1 matches `evaluate_passages`. During autoregressive rollout, `_pick_ar_token` masks `<BOS>`, `<EOS>`, and `<UNK>` across all $H$ rollout steps so every passage runs for the full horizon $H$, and Greedy breaks exact ties uniformly at random rather than picking low frequency-sorted IDs; `exact_match` compares that chosen token to the ground truth, so it can differ slightly from `true_top1` when the raw top-1 token is `<EOS>` or `<UNK>`.
+To study exposure bias, I filtered validation passages with length $\ge m + H$ (540 char passages with $m = 20, H = 30$; 392 word passages with $m = 10, H = 20$) and compared Teacher Forcing (TF) against AR-Greedy, AR-Random ($T = 1.0$), and AR-Top-$p$ ($p = 0.9$) at `SEED = 42`. All true-token metrics (`true_nll`, `true_brier`, `true_top1`, `true_top5`) score the raw distribution $P(\cdot \mid h_t)$ against the ground-truth next token so step 1 matches TF identically. During AR rollout, `_pick_ar_token` masks `<BOS>`, `<EOS>`, and `<UNK>` to keep every rollout at full horizon $H$ and breaks exact Greedy ties uniformly at random.
 
 | Model | Mode | True NLL | Self NLL | True Top-1 | True Top-5 | Exact match | Unseen ctx | Unique ctx | TV vs. TF | JSD vs. TF (bits) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -595,25 +495,16 @@ To measure exposure bias, I took all validation passages with length $\ge m + H$
 | Word trigram | Top-$p$ | 8.764 | 7.468 | 0.098 | 0.133 | 0.071 | 0.653 | 6,308 | 0.745 | 0.621 |
 | Word trigram | Random | 8.817 | 8.146 | 0.078 | 0.107 | 0.050 | 0.744 | 6,821 | 0.807 | 0.691 |
 
-At horizon step $t = 1$, TF and all three AR modes are identical on every model because they still share the true prompt (for `char_trigram_bayes`, true NLL is 1.830 and Top-1 is 0.443). Divergence begins at step $t = 2$, where `char_trigram_bayes` true NLL jumps from 2.038 under TF to 4.196 (Greedy), 4.725 (Top-$p$), and 4.825 (Random).
+At step $t = 1$, TF and all AR modes are identical because they share the true prompt (e.g., `char_trigram_bayes` true NLL 1.830, Top-1 0.443). By step $t = 2$, `char_trigram_bayes` true NLL jumps from 2.038 (TF) to 4.196 (Greedy), 4.725 (Top-$p$), and 4.825 (Random).
 
 ![True-token NLL and Top-1 accuracy across rollout steps](results/section5/tf_vs_ar_horizon.png)
 
 ![Context-shift diagnostics across AR modes](results/section5/context_shift.png)
 
-- **Hypothesis:** Under autoregressive rollout, Greedy should collapse into a narrow set of repetitive, overconfident contexts (low self-NLL, large context shift), while sampling should drift into broader and increasingly unseen contexts.
-- **Theoretical expectation:** Once a single generated token deviates from the ground truth, the Markov context diverges from the training/TF distribution. Because errors compound step by step, true-token NLL rises and Top-1 accuracy falls as horizon $t$ grows.
-- **Empirical result:** Both failure modes show up clearly:
-  - **Greedy collapse:** On all four models, Greedy cuts self-NLL roughly in half relative to TF (1.993 to 1.028 on char trigram; 4.037 to 1.757 on word bigram; 4.319 to 2.070 on word trigram) while shrinking unique contexts (635 to 234 on char trigram; 997 to 155 on word bigram; 2,403 to 887 on word trigram) and driving large divergence from TF (TV 0.825 on char trigram, 0.782 on word trigram). On word bigram, Greedy's true-token NLL reaches 12.02 by step 20.
-  - **Sampling drift:** On dense single-character contexts (`char_softmax_bigram`), Top-$p$ stays close to the TF context distribution (TV 0.065, JSD 0.012 bits, 0% unseen). On sparse `word_trigram_bayes`, sampling runs off the training support: Random visits 74.4% unseen contexts overall (99.2% by step 20) and Top-$p$ visits 65.3% unseen (94.9% by step 20), dropping Top-1 from 0.418 (TF) to 0.078 (Random) and 0.098 (Top-$p$) and Top-5 from 0.573 to 0.107 (Random) and 0.133 (Top-$p$).
-- **Why they differ:** The zigzag in word-bigram TF Top-1 accuracy comes from the lossless tokenizer alternating between words and whitespace tokens, which also keeps word-bigram AR Top-1 near 0.23 (spaces are easy to match even after the text diverges). On word bigram, banning `<UNK>` lowers the AR unseen-context rate (0.024 to 0.002) because the model cannot generate `<UNK>` into its own context. Word trigram has no backoff here, so once sampling forms an unfamiliar word-space pair, predictions fall back to uniform $1/12,896$ and step-20 Top-1 drops near zero (0.0001 Random, 0.003 Top-$p$).
-- **NLP takeaway:** Strong Teacher Forcing metrics do not guarantee stable autoregressive generation. Greedy decoding hides context collapse behind very low self-NLL, while sparse high-order models fall apart under sampling once they step outside training contexts. Tracking both TF evaluation and AR rollout diagnostics separates local next-token accuracy from long-horizon stability.
+My hypothesis was that Greedy would collapse into a small set of repetitive, overconfident contexts (low self-NLL, large shift vs. TF) while sampling would drift outward into broader and increasingly unseen contexts. In theory, once a generated token differs from the reference, subsequent contexts diverge from the Teacher Forcing distribution. Empirically, both failure modes appear clearly:
+- **Greedy collapse:** Self-NLL drops roughly in half on every model (1.993 $\to$ 1.028 char trigram; 4.037 $\to$ 1.757 word bigram; 4.319 $\to$ 2.070 word trigram), unique contexts shrink sharply (635 $\to$ 234, 997 $\to$ 155, 2,403 $\to$ 887), TV vs. TF reaches 0.55–0.83, and word-bigram true-token NLL hits 12.02 by step 20.
+- **Sampling drift:** On dense single-character contexts (`char_softmax_bigram`), Top-$p$ stays close to the TF context distribution (TV 0.065, JSD 0.012 bits, 0% unseen). On sparse `word_trigram_bayes`, sampling leaves the training support fast: Random visits 74.4% unseen contexts overall (99.2% by step 20) and Top-$p$ visits 65.3% (94.9% by step 20), dropping Top-1 from 0.418 to 0.078 (Random) / 0.098 (Top-$p$) and Top-5 from 0.573 to 0.107 / 0.133 (with step-20 Top-1 down to 0.0001 Random and 0.003 Top-$p$).
 
-### Reproducing Section 5
+Two details are worth separating here. First, `true_nll` in AR mode mixes genuine context shift with valid trajectory branching: even on `char_softmax_bigram` Top-$p$ where context shift is tiny (TV 0.065, JSD 0.012, 0% unseen), `true_nll` still jumps from 2.472 to 4.190 simply because sampling onto a different valid continuation means the model is no longer trying to match the exact original passage's character at step $m + t$. That is why `TV`, `JSD`, `unseen_rate`, and `self_nll` are cleaner diagnostics of exposure bias than `true_nll` alone. Second, on `word_bigram_bayes`, banning `<UNK>` actually lowers the AR unseen-context rate (0.024 $\to$ 0.002) because the model cannot feed `<UNK>` into its own context, and the zigzag in word-bigram TF Top-1 comes from alternating words and whitespace tokens. For NLP, this shows why strong Teacher Forcing perplexity alone does not guarantee stable generation—evaluating both TF metrics and AR context-shift diagnostics separates next-token accuracy from long-horizon collapse or drift.
 
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec05_evaluation.py
-```
-
-Raw outputs (`metrics_full_val.csv`, `bpb_lossless_subset.csv`, `tf_vs_ar_summary.csv`, `tf_vs_ar_horizon.csv`, `summary.json`) and all four PNG figures are saved under `results/section5/`.
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec05_evaluation.py` (outputs in `results/section5/`).
