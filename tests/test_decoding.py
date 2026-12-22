@@ -65,7 +65,7 @@ class DecodingTests(unittest.TestCase):
         ngram_fn = make_logit_fn(ngram)
         for history in ([], [3], [4], [2]):  # [2] tests unseen context fallback
             probs_from_logits = softmax(ngram_fn(history))
-            expected = np.array([0.0] + ngram.predict(history))
+            expected = ngram.predict_probs(history)
             np.testing.assert_allclose(probs_from_logits, expected, atol=1e-12)
 
         # SoftmaxBigramModel (raw W rows)

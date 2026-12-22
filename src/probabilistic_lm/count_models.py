@@ -14,7 +14,7 @@ class NGramModel:
     def __init__(self, order, vocab_size, estimator="mle", alpha=None):
         if order not in (1, 2, 3):
             raise ValueError("order must be 1, 2, or 3")
-        if estimator == "mle":
+        if estimator == "mle" and alpha is None:
             self.pseudocount = 0.0
         elif estimator == "map" and alpha is not None and alpha >= 1.0:
             self.pseudocount = alpha - 1.0
@@ -24,11 +24,11 @@ class NGramModel:
             raise ValueError("Use mle (no alpha), map (alpha >= 1), or bayesian (alpha > 0)")
 
         self.order = order
+        self.vocab_size = vocab_size
         self.estimator = estimator
         self.alpha = alpha
         # BOS_ID (0) only appears in contexts, never as a predicted target.
-        self.target_ids = list(range(EOS_ID, vocab_size))
-        self.num_targets = len(self.target_ids)
+        self.num_targets = vocab_size - EOS_ID
 
         self.counts = defaultdict(Counter)
         self.context_totals = Counter()
@@ -79,7 +79,7 @@ class NGramModel:
 
     def prob(self, target_id, history=()):
         """Return P(target_id | history) using the model's estimator."""
-        if target_id < EOS_ID or target_id >= EOS_ID + self.num_targets:
+        if target_id < EOS_ID or target_id >= self.vocab_size:
             raise ValueError(f"Invalid target token ID: {target_id}")
 
         context = self.active_context(history)
@@ -99,16 +99,11 @@ class NGramModel:
             return -math.inf
         return math.log(p)
 
-    def predict(self, history=()):
-        """Return the full probability distribution over EOS, UNK, and source token IDs."""
-        return [self.prob(tid, history) for tid in self.target_ids]
-
     def predict_probs(self, history=()):
         """Return next-token probabilities as a length-V NumPy array (with P(BOS) = 0)."""
-        vocab_size = self.num_targets + EOS_ID
         context = self.active_context(history)
         total = self.context_totals.get(context, 0)
-        probs = np.zeros(vocab_size, dtype=float)
+        probs = np.zeros(self.vocab_size, dtype=float)
         if total == 0:
             probs[EOS_ID:] = 1.0 / self.num_targets
             return probs
@@ -159,6 +154,8 @@ class NGramModel:
         for i in range(context_len, len(seq)):
             context = tuple(seq[i - context_len : i])
             target = seq[i]
+            if target < EOS_ID or target >= self.vocab_size:
+                raise ValueError(f"Invalid target token ID: {target}")
 
             count = self.counts[context].get(target, 0) + extra_counts[context][target]
             total = self.context_totals.get(context, 0) + extra_totals[context]
