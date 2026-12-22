@@ -68,9 +68,14 @@ def top_p_probs(probs, p):
     if not (0.0 < p <= 1.0):
         raise ValueError("p must be in (0, 1]")
     arr = np.asarray(probs, dtype=float)
+    if p == 1.0:
+        total = arr.sum()
+        if total <= 0.0:
+            raise ValueError("Top-p subset has zero probability mass")
+        return arr / total
     order = np.argsort(-arr, kind="stable")
     cum = np.cumsum(arr[order])
-    cutoff = min(int(np.searchsorted(cum, p, side="left")), len(order) - 1)
+    cutoff = min(int(np.searchsorted(cum, p - 1e-12, side="left")), len(order) - 1)
     keep = order[: cutoff + 1]
     filtered = np.zeros_like(arr)
     filtered[keep] = arr[keep]
@@ -90,7 +95,7 @@ def greedy_decode(model, prompt_ids, max_new_tokens, min_new_tokens=0,
     for step in range(max_new_tokens):
         raw_logits = np.asarray(logit_fn(history), dtype=float)
         raw_log_p = log_softmax(raw_logits)
-        masked = mask_logits(raw_logits, step, min_new_tokens, ban_bos, ban_unk)
+        masked = mask_logits(raw_log_p, step, min_new_tokens, ban_bos, ban_unk)
         if not np.any(np.isfinite(masked)):
             raise ValueError("No allowed tokens available to decode")
 
@@ -112,8 +117,7 @@ def _beam_rank_score(log_prob, length, length_penalty):
 
 
 def beam_search_decode(model, prompt_ids, max_new_tokens, beam_width=3, length_penalty=0.0,
-                       min_new_tokens=0, stop_on_eos=True, ban_bos=True, ban_unk=True,
-                       return_all=False):
+                       min_new_tokens=0, stop_on_eos=True, ban_bos=True, ban_unk=True):
     """Maintain the top beam_width hypotheses scored by (length-normalized) log-probability."""
     if beam_width < 1:
         raise ValueError("beam_width must be at least 1")
@@ -132,7 +136,7 @@ def beam_search_decode(model, prompt_ids, max_new_tokens, beam_width=3, length_p
 
             raw_logits = np.asarray(logit_fn(prompt + seq), dtype=float)
             raw_log_p = log_softmax(raw_logits)
-            masked = mask_logits(raw_logits, step, min_new_tokens, ban_bos, ban_unk)
+            masked = mask_logits(raw_log_p, step, min_new_tokens, ban_bos, ban_unk)
             valid_ids = np.flatnonzero(np.isfinite(masked))
             if len(valid_ids) == 0:
                 raise ValueError("No allowed tokens available to decode")
@@ -154,13 +158,7 @@ def beam_search_decode(model, prompt_ids, max_new_tokens, beam_width=3, length_p
         if all(finished for _, _, finished in beams):
             break
 
-    ranked = [
-        (seq, lp, _beam_rank_score(lp, len(seq), length_penalty))
-        for seq, lp, _ in beams
-    ]
-    if return_all:
-        return ranked
-    best_seq, best_log_p, _ = ranked[0]
+    best_seq, best_log_p, _ = beams[0]
     return best_seq, best_log_p
 
 

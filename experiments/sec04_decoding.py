@@ -39,6 +39,7 @@ TEMPERATURES = [0.3, 0.5, 0.8, 1.2, 1.5]
 CHAR_TOP_KS = [3, 5, 10, 20]
 WORD_TOP_KS = [5, 10, 20, 50]
 TOP_PS = [0.5, 0.8, 0.9, 0.95]
+EOS_CONTEXTS = ["\n\n", ":\n", "the "]
 
 
 def ids_to_text(ids, vocab):
@@ -127,15 +128,10 @@ def _score_strategy(model_name, strategy_name, family, param, length, vocab, run
         "num_trials": len(runs),
         "length": length,
         "mean_total_log_prob": float(np.mean(lps)),
-        "std_total_log_prob": float(np.std(lps)),
         "mean_nll": float(np.mean(nlls)),
-        "std_nll": float(np.std(nlls)),
         "distinct_1": float(np.mean(d1s)),
-        "std_distinct_1": float(np.std(d1s)),
         "distinct_2": float(np.mean(d2s)),
-        "std_distinct_2": float(np.std(d2s)),
         "distinct_3": float(np.mean(d3s)),
-        "std_distinct_3": float(np.std(d3s)),
     }
     first_sample = ids_to_text(runs[0][0], vocab)
     return row, first_sample
@@ -145,36 +141,33 @@ def run_model_comparison(model_name, model, prompt_ids, vocab, length, top_ks):
     """Run all 6 decoding families at fixed output length."""
     opts = {"min_new_tokens": length, "stop_on_eos": True, "ban_bos": True, "ban_unk": True}
     trial_seeds = range(SEED, SEED + NUM_TRIALS)
-    rows = []
-    samples = {}
 
-    def record(name, family, param, runs):
-        row, sample = _score_strategy(model_name, name, family, param, length, vocab, runs)
-        rows.append(row)
-        samples[name] = sample
-
-    # Deterministic strategies (1 run).
-    record("greedy", "greedy", "", [greedy_decode(model, prompt_ids, length, **opts)])
+    strategies = [("greedy", "greedy", "", [greedy_decode(model, prompt_ids, length, **opts)])]
     for b in BEAM_WIDTHS:
         run = beam_search_decode(model, prompt_ids, length, beam_width=b, **opts)
-        record(f"beam_b{b}", "beam", b, [run])
+        strategies.append((f"beam_b{b}", "beam", b, [run]))
 
-    # Stochastic strategies (NUM_TRIALS seeds).
     rand_runs = [random_sample_decode(model, prompt_ids, length, seed=s, **opts) for s in trial_seeds]
-    record("random", "random", 1.0, rand_runs)
+    strategies.append(("random", "random", 1.0, rand_runs))
 
     for temp in TEMPERATURES:
         runs = [temperature_sample_decode(model, prompt_ids, length, temperature=temp, seed=s, **opts) for s in trial_seeds]
-        record(f"temp_{temp}", "temperature", temp, runs)
+        strategies.append((f"temp_{temp}", "temperature", temp, runs))
 
     for k in top_ks:
         runs = [top_k_decode(model, prompt_ids, length, k=k, seed=s, **opts) for s in trial_seeds]
-        record(f"top_k_{k}", "top_k", k, runs)
+        strategies.append((f"top_k_{k}", "top_k", k, runs))
 
     for p in TOP_PS:
         runs = [top_p_decode(model, prompt_ids, length, p=p, seed=s, **opts) for s in trial_seeds]
-        record(f"top_p_{p}", "top_p", p, runs)
+        strategies.append((f"top_p_{p}", "top_p", p, runs))
 
+    rows = []
+    samples = {}
+    for name, family, param, runs in strategies:
+        row, sample = _score_strategy(model_name, name, family, param, length, vocab, runs)
+        rows.append(row)
+        samples[name] = sample
     return rows, samples
 
 
@@ -210,22 +203,33 @@ def run_eos_length_bias(model_name, model, prompt_ids, vocab, max_len):
     return rows
 
 
-def _counterexample_bar_color(found_by):
-    if "Brute-force" in found_by:
-        return "#2ca02c"
-    if "Beam(2)" in found_by:
-        return "#ff7f0e"
-    if "Greedy" in found_by:
-        return "#1f77b4"
-    return "#cccccc"
+def compute_eos_diagnostics(char_model, cv, word_model, wv):
+    """Record P(<EOS> | context) for key contexts that explain unconstrained stopping."""
+    diag = {"char_trigram": {}, "word_bigram": {}}
+    for ctx in EOS_CONTEXTS:
+        char_ids = cv.encode(tokenize_chars(ctx))
+        word_ids = wv.encode(tokenize_words(ctx))
+        diag["char_trigram"][ctx] = float(char_model.prob(EOS_ID, char_ids))
+        diag["word_bigram"][ctx] = float(word_model.prob(EOS_ID, word_ids))
+    return diag
 
 
 def plot_counterexample(ce_rows):
-    colors = [_counterexample_bar_color(r["found_by"]) for r in ce_rows]
+    colors = []
+    for r in ce_rows:
+        if "Brute-force" in r["found_by"]:
+            colors.append("#2ca02c")
+        elif "Beam(2)" in r["found_by"]:
+            colors.append("#ff7f0e")
+        elif "Greedy" in r["found_by"]:
+            colors.append("#1f77b4")
+        else:
+            colors.append("#cccccc")
+
     fig, ax = plt.subplots(figsize=(7.5, 4.2))
     bars = ax.bar([r["sequence"] for r in ce_rows], [r["prob"] for r in ce_rows], color=colors, edgecolor="#333333")
     for bar, r in zip(bars, ce_rows):
-        tag = f"{r['prob']:.3f}"
+        tag = f"{r['prob']:.4f}"
         if r["found_by"] != "-":
             tag += f"\n{r['found_by']}"
         ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.005, tag, ha="center", va="bottom", fontsize=7.5)
@@ -238,30 +242,79 @@ def plot_counterexample(ce_rows):
 
 def plot_prob_vs_diversity(all_rows, baselines):
     styles = {
-        "greedy": ("s", "Greedy"),
-        "beam": ("D", "Beam"),
-        "random": ("o", "Random"),
-        "temperature": ("^", "Temperature"),
-        "top_k": ("v", "Top-k"),
-        "top_p": ("P", "Top-p"),
+        "beam": ("D", "tab:orange", "Beam"),
+        "random": ("o", "tab:green", "Random"),
+        "temperature": ("^", "tab:red", "Temperature"),
+        "top_k": ("v", "tab:purple", "Top-k"),
+        "top_p": ("P", "tab:brown", "Top-p"),
+    }
+    prefixes = {"temperature": "T=", "top_k": "k=", "top_p": "p="}
+    label_offsets = {
+        "char_trigram": {
+            "temp_0.3": (6, -3),
+            "top_p_0.5": (-32, -3),
+            "top_k_3": (6, -3),
+            "temp_0.5": (6, -2),
+            "top_k_5": (6, -3),
+            "top_p_0.8": (-34, 3),
+            "top_p_0.9": (-32, 6),
+            "temp_0.8": (-10, -14),
+            "top_k_10": (8, -7),
+            "top_p_0.95": (-16, 8),
+            "top_k_20": (-6, 9),
+            "temp_1.2": (6, -3),
+            "temp_1.5": (-34, -10),
+        },
+        "word_bigram": {
+            "temp_0.3": (6, 2),
+            "top_k_5": (6, -5),
+            "top_k_10": (6, -4),
+            "temp_0.5": (6, -2),
+            "top_k_20": (6, -3),
+            "top_p_0.5": (-34, 2),
+            "top_k_50": (6, -7),
+            "temp_0.8": (-26, -12),
+            "top_p_0.8": (-6, 8),
+            "top_p_0.9": (4, -13),
+            "top_p_0.95": (-16, 8),
+            "temp_1.2": (-16, -13),
+            "temp_1.5": (-26, -13),
+        },
     }
     panels = [
         ("char_trigram", f"Char Trigram (L={CHAR_GEN_LEN})"),
         ("word_bigram", f"Word Bigram (L={WORD_GEN_LEN})"),
     ]
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.6))
+    fig, axes = plt.subplots(1, 2, figsize=(12.0, 4.8))
     for ax, (m_name, title) in zip(axes, panels):
         rows = [r for r in all_rows if r["model"] == m_name]
-        for fam, (marker, label) in styles.items():
+
+        # Hollow blue square keeps Greedy visible even when Beam lands on the same point.
+        greedy_row = next(r for r in rows if r["family"] == "greedy")
+        ax.scatter(
+            [greedy_row["mean_nll"]], [greedy_row["distinct_3"]],
+            marker="s", s=110, facecolors="none", edgecolors="tab:blue",
+            linewidths=1.8, zorder=6, label="Greedy",
+        )
+
+        for fam, (marker, color, label) in styles.items():
             sub = [r for r in rows if r["family"] == fam]
-            ax.scatter([r["mean_nll"] for r in sub], [r["distinct_3"] for r in sub], marker=marker, s=55, label=label)
-            if fam in ("temperature", "top_k", "top_p"):
+            size = 45 if fam == "beam" else 55
+            ax.scatter(
+                [r["mean_nll"] for r in sub], [r["distinct_3"] for r in sub],
+                marker=marker, color=color, s=size, label=label, zorder=5,
+            )
+            if fam in prefixes:
                 for r in sub:
-                    ax.annotate(str(r["param"]), (r["mean_nll"], r["distinct_3"]), xytext=(4, 3), textcoords="offset points", fontsize=7)
+                    dx, dy = label_offsets[m_name].get(r["strategy"], (5, 3))
+                    text = f"{prefixes[fam]}{r['param']}"
+                    ax.annotate(text, (r["mean_nll"], r["distinct_3"]), xytext=(dx, dy), textcoords="offset points", fontsize=7)
+
         base = baselines[m_name]
-        ax.scatter([base["mean_nll"]], [base["distinct_3"]], c="black", marker="*", s=160, label="Real val")
+        ax.scatter([base["mean_nll"]], [base["distinct_3"]], c="black", marker="*", s=160, zorder=7, label="Real val")
         ax.set_xlabel("Mean NLL per token (nats)")
         ax.set_ylabel("Distinct-3 ratio")
+        ax.set_ylim(-0.02, 1.08)
         ax.set_title(title)
         ax.grid(alpha=0.25)
         ax.legend(fontsize=7.5, loc="lower right")
@@ -271,12 +324,16 @@ def plot_prob_vs_diversity(all_rows, baselines):
 def plot_parameter_sweeps(all_rows):
     fig, axes = plt.subplots(2, 3, figsize=(12.5, 6.8))
     models = [("char_trigram", "Char Trigram"), ("word_bigram", "Word Bigram")]
-    families = [("temperature", "Temperature T"), ("top_k", "Top-k"), ("top_p", "Top-p")]
+    families = [
+        ("temperature", "Temperature", "Temperature T"),
+        ("top_k", "Top-k", "Top-k"),
+        ("top_p", "Top-p", "Top-p"),
+    ]
 
-    for r_idx, (m_name, label) in enumerate(models):
+    for r_idx, (m_name, model_label) in enumerate(models):
         m_rows = [r for r in all_rows if r["model"] == m_name]
         rand_row = next(r for r in m_rows if r["strategy"] == "random")
-        for c_idx, (fam, xlabel) in enumerate(families):
+        for c_idx, (fam, fam_title, xlabel) in enumerate(families):
             ax = axes[r_idx, c_idx]
             sub = [r for r in m_rows if r["family"] == fam]
             if fam == "temperature":
@@ -288,14 +345,18 @@ def plot_parameter_sweeps(all_rows):
 
             ax.plot(xs, [r["distinct_3"] for r in sub], "o-", color="tab:green", label="Distinct-3")
             ax.set_xlabel(xlabel)
-            ax.set_ylabel("Distinct-3")
+            ax.set_ylabel("Distinct-3", color="tab:green")
             ax.set_ylim(0, 1.05)
-            ax.set_title(f"{label}: {fam}")
+            ax.set_title(f"{model_label}: {fam_title}")
             ax.grid(alpha=0.25)
 
             ax2 = ax.twinx()
             ax2.plot(xs, [r["mean_nll"] for r in sub], "s--", color="tab:red", label="Mean NLL")
             ax2.set_ylabel("Mean NLL (nats)", color="tab:red")
+
+            h1, l1 = ax.get_legend_handles_labels()
+            h2, l2 = ax2.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, loc="lower right", fontsize=8)
     save_fig(fig, OUT_DIR / "parameter_sweeps.png")
 
 
@@ -326,6 +387,7 @@ def main():
         + run_eos_length_bias("word_bigram", word_model, word_prompt, wv, WORD_GEN_LEN)
     )
     save_csv(OUT_DIR / "eos_length_bias.csv", eos_rows)
+    eos_diag = compute_eos_diagnostics(char_model, cv, word_model, wv)
 
     save_json(OUT_DIR / "samples.json", {
         "prompt": PROMPT,
@@ -341,6 +403,7 @@ def main():
         "word_model": {"order": WORD_ORDER, "alpha": WORD_ALPHA, "length": WORD_GEN_LEN, "vocab_size": len(wv)},
         "counterexample": ce_summary,
         "real_val_baselines": baselines,
+        "eos_diagnostics": eos_diag,
     })
 
     plot_counterexample(ce_rows)
@@ -348,10 +411,19 @@ def main():
     plot_parameter_sweeps(all_rows)
 
     print(
-        f"Counterexample: greedy={ce_summary['greedy']['prob']:.3f} < "
-        f"beam_2={ce_summary['beam_2']['prob']:.3f} < "
-        f"brute_force={ce_summary['brute_force']['prob']:.3f}"
+        f"Counterexample: greedy={ce_summary['greedy']['prob']:.4f} < "
+        f"beam_2={ce_summary['beam_2']['prob']:.4f} < "
+        f"brute_force={ce_summary['brute_force']['prob']:.4f}"
     )
+    for m_name in ("char_trigram", "word_bigram"):
+        sub = {r["strategy"]: r for r in all_rows if r["model"] == m_name}
+        base = baselines[m_name]
+        print(
+            f"{m_name}: greedy NLL={sub['greedy']['mean_nll']:.4f} (d3={sub['greedy']['distinct_3']:.3f}) | "
+            f"top_p_0.9 NLL={sub['top_p_0.9']['mean_nll']:.4f} (d3={sub['top_p_0.9']['distinct_3']:.3f}) | "
+            f"real val NLL={base['mean_nll']:.4f} (d3={base['distinct_3']:.3f})"
+        )
+    print(f"EOS P(EOS | '\\n\\n'): char={eos_diag['char_trigram']['\n\n']:.4f}, word={eos_diag['word_bigram']['\n\n']:.4f}")
     print(f"Saved all Section 4 outputs to {OUT_DIR}/")
 
 

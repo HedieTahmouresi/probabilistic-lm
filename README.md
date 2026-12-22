@@ -60,4 +60,10 @@ Section 3 (trainable Softmax bigram, gradient checking, Hessian inspection, GD v
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec03_softmax_bigram.py
 ```
 
-Outputs are saved under `results/section1/`, `results/section2/`, and `results/section3/`.
+Section 4 (six decoding strategies, brute-force optimality counterexample, probability vs. diversity trade-off, and `<EOS>` length-bias diagnostics):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec04_decoding.py
+```
+
+Outputs are saved under `results/section1/` through `results/section4/`.

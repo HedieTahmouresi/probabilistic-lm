@@ -379,28 +379,26 @@ Raw tables, `summary.json`, and all five PNG figures are saved under `results/se
 
 ### Decoding Setup and Special-Token Handling
 
-We implemented all six decoding strategies in `src/probabilistic_lm/decoding.py` behind a single `make_logit_fn(model)` adapter that returns next-token logits for any history. `SoftmaxBigramModel` passes its raw row `W[ctx]` directly, matching neural language models; `NGramModel` converts its sparse probability distribution into `log(p)` with `-inf` for zero-probability entries. Any custom callable works the same way, which we use for the small brute-force counterexample below.
+I implemented all six decoding strategies in `src/probabilistic_lm/decoding.py` behind a single `make_logit_fn(model)` adapter that returns next-token logits for any history. `SoftmaxBigramModel` returns its raw row `W[ctx]` directly, matching neural language models; `NGramModel` converts its sparse probability distribution into `log(p)` with `-inf` for zero-probability entries. Any custom callable works the same way, which I use for the small brute-force counterexample below.
 
-At each step $t$, we compute untempered, unmasked log-probabilities $\log P_{\text{model}}(w \mid \text{prompt}, w_{<t})$ via `log_softmax` so every strategy is scored under the exact same sequence objective:
+At each step $t$, I compute untempered, unmasked log-probabilities $\log P_{\text{model}}(w \mid \text{prompt}, w_{<t})$ via `log_softmax` so every strategy is scored under the same sequence objective:
 
 $$S(w_{1:L}) = \sum_{t=1}^{L} \log P_{\text{model}}(w_t \mid \text{prompt}, w_{<t})$$
 
-Before choosing or sampling a token, `mask_logits` sets disallowed tokens to $-\infty$: `<BOS>` is always banned, `<UNK>` is suppressed by default (`ban_unk=True`), and `<EOS>` is banned while `step < min_new_tokens`. The six strategies then operate on the masked logits $z_t$:
+Before choosing or sampling a token, `mask_logits` sets disallowed tokens to $-\infty$: `<BOS>` is always banned, `<UNK>` is suppressed by default (`ban_unk=True`), and `<EOS>` is banned while `step < min_new_tokens`. The six strategies then operate on the masked logits (or masked log-probabilities) $z_t$:
 
 - **Greedy:** $\hat{w}_t = \arg\max_w z_{t,w}$.
-- **Beam Search (width $B$):** keeps the top-$B$ partial sequences ranked by length-normalized score $S(w_{1:t}) / t^{\gamma}$ (with $\gamma = 0$ for standard unnormalized sum and $\gamma = 1$ for mean log-probability per token). Finished beams that emit `<EOS>` remain in the pool without expanding further.
+- **Beam Search (width $B$):** keeps the top-$B$ partial sequences ranked by length-normalized score $S(w_{1:t}) / t^{\gamma}$ ($\gamma = 0$ for standard unnormalized sum and $\gamma = 1$ for mean log-probability per token). Finished beams that emit `<EOS>` remain in the pool without expanding further.
 - **Random Sampling:** draws $w_t \sim \text{softmax}(z_t)$ ($T = 1$).
 - **Temperature Sampling ($T > 0$):** draws $w_t \sim p_T$, where $p_T = \text{softmax}(z_t / T)$. For count n-gram models, this is identical to $p_T(w) \propto P(w \mid w_{<t})^{1/T}$.
 - **Top-$k$ Sampling:** keeps the $k$ highest-probability tokens $V_k$ and renormalizes $p_{\text{top-}k}(w) = p_T(w)\mathbf{1}[w \in V_k] / \sum_{j \in V_k} p_T(j)$.
 - **Top-$p$ (Nucleus) Sampling:** sorts tokens by descending probability, keeps the smallest prefix $V_p = \{w_{(1)}, \dots, w_{(r^*)}\}$ with $\sum_{i=1}^{r^*} p_T(w_{(i)}) \ge p$, and renormalizes over $V_p$.
 
-For the main same-prompt, same-length comparison, we set `min_new_tokens = max_new_tokens = L` so every method produces the exact same length (`L = 160` chars for character trigram, `L = 50` tokens for word bigram) from the in-vocabulary prompt `"ROMEO:\n"`.
-
----
+For the main same-prompt, same-length comparison, I set `min_new_tokens = max_new_tokens = L` so every method produces the exact same length ($L = 160$ characters for the character trigram, $L = 50$ tokens for the word bigram) from the in-vocabulary prompt `"ROMEO:\n"`.
 
 ### Brute-Force Optimality Counterexample
 
-To prove that Greedy and limited-width Beam Search can miss the global optimum, `build_counterexample_model()` defines a 3-token (`a`, `b`, `c`), 2-step Markov model: step 1 has distribution $[0.40, 0.35, 0.25]$, while step 2 gives $[0.35, 0.35, 0.30]$ after `a`, $[0.50, 0.25, 0.25]$ after `b`, and $[0.90, 0.05, 0.05]$ after `c`. `brute_force_decode` enumerates all $3^2 = 9$ sequences (probabilities sum to `1.0000`):
+To show that Greedy and limited-width Beam Search can miss the global optimum, `build_counterexample_model()` defines a 3-token (`a`, `b`, `c`), 2-step Markov model: step 1 has distribution $[0.40, 0.35, 0.25]$, while step 2 gives $[0.35, 0.35, 0.30]$ after `a`, $[0.50, 0.25, 0.25]$ after `b`, and $[0.90, 0.05, 0.05]$ after `c`. `brute_force_decode` enumerates all $3^2 = 9$ sequences (probabilities sum to 1.0000):
 
 | Sequence | Exact probability $P(w_1, w_2)$ | Log-probability | Selected by |
 | --- | ---: | ---: | --- |
@@ -417,16 +415,14 @@ To prove that Greedy and limited-width Beam Search can miss the global optimum, 
 ![Brute-force enumeration showing Greedy < Beam(2) < Global Optimum](results/section4/counterexample.png)
 
 - **Hypothesis:** Picking the highest-probability token early should trap Greedy and a narrow beam once a slightly less likely prefix leads to a much stronger next token.
-- **Theoretical expectation:** Greedy only sees step 1 (`a = 0.40 > b = 0.35 > c = 0.25`), so it fixes `a` and caps itself at `0.140`. Beam($B=2$) keeps `a` and `b` but prunes `c`, capping itself at `0.175`. Only $B \ge 3$ (or brute-force enumeration) keeps `c` alive to reach `0.225`.
-- **Empirical result:** Exact enumeration matches the prediction strictly: $P(\text{Greedy: aa}) = 0.140 < P(\text{Beam(2): ba}) = 0.175 < P(\text{Beam(3)/Brute-force: ca}) = 0.225$.
-- **Why they differ:** Decoding is a sequential search over $V^L$ paths, not a single-step maximization. Both Greedy and Beam Search prune low-probability prefixes before seeing the future conditional transitions they unlock.
-- **NLP takeaway:** With vocabularies of tens of thousands of tokens, exact search is intractable ($V^L$ blows up immediately). Beam Search improves on Greedy in practice, yet it remains a heuristic approximation with no optimality guarantee unless $B$ spans the pruned branch.
-
----
+- **Theoretical expectation:** Greedy only sees step 1 (`a` = 0.40 > `b` = 0.35 > `c` = 0.25), so it commits to `a` and caps itself at 0.1400. Beam($B = 2$) keeps `a` and `b` but prunes `c`, capping itself at 0.1750. Only $B \ge 3$ (or brute-force enumeration) keeps `c` alive to reach 0.2250.
+- **Empirical result:** Exact enumeration matches the prediction strictly: $P(\text{Greedy: aa}) = 0.1400 < P(\text{Beam(2): ba}) = 0.1750 < P(\text{Beam(3)/Brute-force: ca}) = 0.2250$.
+- **Why they differ:** Decoding searches over $V^L$ paths rather than maximizing one step at a time. Both Greedy and Beam Search prune low-probability prefixes before seeing the stronger transitions that follow them.
+- **NLP takeaway:** With vocabularies of tens of thousands of tokens, exact search is intractable ($V^L$ blows up immediately). Beam Search improves on Greedy in practice, yet it remains a heuristic with no optimality guarantee whenever the optimal path is pruned early.
 
 ### Six-Strategy Comparison and Probability vs. Perceived Quality
 
-We ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on our best validation-tuned Bayesian models from Section 2: **Character Trigram** ($\alpha = 0.1$, $L = 160$) and **Word Bigram** ($\alpha = 0.001$, $L = 50$). Stochastic methods are averaged over `20` fixed seeds (`42`–`61`). As a reference point, we also scored the first $L$ tokens of real validation passages with length $\ge L$ (`n = 213` for char, `n = 267` for word).
+I ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on my best validation-tuned Bayesian models from Section 2: character trigram ($\alpha = 0.1$, $L = 160$) and word bigram ($\alpha = 0.001$, $L = 50$). Stochastic methods are averaged over 20 fixed seeds (42–61). As a reference point, I also scored the first $L$ tokens of real validation passages with length $\ge L$ ($n = 213$ for char, $n = 267$ for word). Note that this validation baseline is only an approximate anchor: real passages start from `<BOS>` and may contain `<UNK>`, whereas generated continuations start from `"ROMEO:\n"` with `<BOS>`, `<UNK>`, and `<EOS>` banned.
 
 | Model | Strategy | Mean $\log P$ | Mean NLL / tok | Distinct-1 | Distinct-2 | Distinct-3 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -441,7 +437,7 @@ We ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on our best 
 | Char trigram | Top-$k$ ($k=20$) | −324.50 | 2.0281 | 0.190 | 0.673 | 0.901 |
 | Char trigram | Random ($T=1.0$) | −343.23 | 2.1452 | 0.223 | 0.711 | 0.916 |
 | Char trigram | Temp ($T=1.5$) | −500.70 | 3.1294 | 0.312 | 0.877 | 0.983 |
-| Char trigram | *Real val (`n=213`)* | — | *2.0441* | *0.222* | *0.691* | *0.897* |
+| Char trigram | *Real val (n = 213)* | — | *2.0441* | *0.222* | *0.691* | *0.897* |
 | Word bigram | Greedy | −85.58 | **1.7116** | 0.060 | 0.061 | 0.062 |
 | Word bigram | Beam ($B=2,3,5$) | −85.58 | **1.7116** | 0.060 | 0.061 | 0.062 |
 | Word bigram | Top-$k$ ($k=5$) | −99.66 | 1.9932 | 0.182 | 0.300 | 0.518 |
@@ -451,35 +447,37 @@ We ran all six strategies (with sweeps over $B$, $T$, $k$, and $p$) on our best 
 | Word bigram | Top-$p$ ($p=0.9$) | −214.28 | 4.2856 | 0.612 | 0.934 | 0.981 |
 | Word bigram | Random ($T=1.0$) | −276.72 | 5.5344 | 0.702 | 0.956 | 0.988 |
 | Word bigram | Temp ($T=1.5$) | −466.01 | 9.3202 | 0.982 | 0.999 | 1.000 |
-| Word bigram | *Real val (`n=267`)* | — | *4.1427* | *0.503* | *0.897* | *0.964* |
+| Word bigram | *Real val (n = 267)* | — | *4.1427* | *0.503* | *0.897* | *0.964* |
 
 Sample outputs from `"ROMEO:\n"` (`SEED = 42`; full outputs for all 36 settings are in `results/section4/samples.json`):
 
 - **Char trigram, Greedy:** `The the the the the the the the the the the the the the the ...`
 - **Char trigram, Beam ($B=5$):** `And the the the the the the the the the the the the the the ...`
-- **Char trigram, Top-$p$ ($p=0.9$):** `Hown prient, cono call.\n\n\nyethave not of witime me thounst theadsto the cor hand sion ...`
+- **Char trigram, Random ($T=1.0$):** `Hown Client:\nMarrews, LAUTONTESBY:\nAh, way, but you wrichosell faine ret, thers,...`
 - **Char trigram, Temp ($T=1.5$):** `Makis?\nWerave, hat,\nHojxYd't fixtoosentleby plord a pright thou,\nShe ise: tanury:\n...`
+- **Char trigram, Top-$k$ ($k=20$):** `Hown prient:\nMarre, wakin he myseen there,\nThat me ever, deemall lan he cor hand ...`
+- **Char trigram, Top-$p$ ($p=0.9$):** `Hown prient, cono call.\n\n\nyethave not of witime me thounst theadsto the cor hand sion ...`
 - **Word bigram, Greedy / Beam ($B=5$):** `And the the the the the the the the the the ...`
-- **Word bigram, Top-$p$ ($p=0.8$):** `Shall enough.\nWhilejudgestain'd are further:\nA one Murderer:\nWhat,\nFrom no my ELIZABETH:\n...`
+- **Word bigram, Random ($T=1.0$):** `Most purepuny detain'despygenerativenext do.\n\nmakestWorthChristiansense successairy...`
 - **Word bigram, Temp ($T=1.5$):** `ElevendemesnespatesconcordHaunsatiatefobheartsickterrorbroochsandssortsalmsman'smadst...`
+- **Word bigram, Top-$k$ ($k=20$):** `A it the me, my your be to the that of his to the not for of to my not be and with and I`
+- **Word bigram, Top-$p$ ($p=0.8$):** `Shall enough.\nWhilejudgestain'd are further:\nA one Murderer:\nWhat,\nFrom no my ELIZABETH:\n...`
 
-Some high-temperature and random word-bigram outputs glue words together (`Whilejudgestain'd`, `Elevendemesnespates...`) because whitespace is its own token in our lossless word tokenizer (Section 1); sampling from a flattened tail lets the model jump straight from one word to another without emitting `" "` in between.
+Some high-temperature and random word-bigram outputs glue words together (`Whilejudgestain'd`, `Elevendemesnespates...`) because whitespace is its own token in my lossless word tokenizer (Section 1); sampling from a flattened tail lets the model jump straight from one word to another without emitting `" "` in between.
 
 ![Mean NLL per token vs. Distinct-3 across decoding strategies](results/section4/prob_vs_diversity.png)
 
 ![Temperature, Top-k, and Top-p sweeps showing Distinct-3 and Mean NLL](results/section4/parameter_sweeps.png)
 
-- **Hypothesis:** High-probability decoding (Greedy and Beam) should produce low NLL but repetitive text, high-temperature sampling should raise diversity into incoherence, and moderate Top-$k$ or Top-$p$ sampling should land closest to real Shakespeare text.
+- **Hypothesis:** High-probability decoding (Greedy and Beam) should produce low NLL but repetitive text, high-temperature sampling should push diversity into incoherence, and moderate Top-$k$ or Top-$p$ sampling should land closest to real Shakespeare text.
 - **Theoretical expectation:** Real text sits inside a moderate probability band rather than at the global mode. Under a Markov model, once a high-probability cycle exists (`"the "` $\to$ `"the "`), maximizing $\sum \log P$ prefers repeating that cycle forever, whereas flattening logits ($T > 1$) pushes mass onto rare tail tokens.
-- **Empirical result:** On character trigram, Greedy (`NLL = 1.01`, `Distinct-3 = 0.032`) and Beam ($B=5$, `NLL = 1.00`, `Distinct-3 = 0.044`) get roughly half the NLL of real Shakespeare validation text (`NLL = 2.04`, `Distinct-3 = 0.897`), yet immediately degenerate into `"the the the ..."`. Even on real data, `beam_b2` and `beam_b3` score slightly worse than Greedy (`1.0105` vs. `1.0098`) because keeping `"That"` ahead of `"The"` early leads to a slightly worse cycle, just like our counterexample. On word bigram, Greedy and all tested beam widths (`B=2,3,5`) collapse to the exact same `"And the the the ..."` loop (`NLL = 1.71`, `Distinct-3 = 0.062`, vs. real `4.14` and `0.964`). At the other extreme, `Temp=1.5` hits `Distinct-3 = 0.983` (char) and `1.000` (word) with unreadable text (`NLL = 3.13` and `9.32`). Top-$p$ (`p=0.9`) lands close to real Shakespeare on both metrics: `NLL = 1.82` / `Distinct-3 = 0.877` for char and `NLL = 4.29` / `Distinct-3 = 0.981` for word.
-- **Why sequence probability diverges from perceived quality:** High-probability text under a language model is predictable rather than informative. Natural dialogue constantly introduces unexpected words, names, and clause boundaries, which keeps per-token probability moderate (`~2.0` nats char, `~4.1` nats word). Maximizing joint probability instead settles into the cheapest self-reinforcing loop, and finite smoothing mass across 12,897 word types makes raw random sampling (`NLL = 5.53`) wander into the tail too often.
-- **NLP takeaway:** Maximizing sequence probability does not produce good text. Nucleus (Top-$p$) and Top-$k$ sampling work in modern LLMs because they cut off the unreliable long tail while keeping enough randomness to stay near the entropy and diversity band of human writing.
-
----
+- **Empirical result:** On character trigram, Greedy (NLL 1.0098, Distinct-3 0.032) and Beam ($B = 5$, NLL 1.0040, Distinct-3 0.044) get roughly half the NLL of real Shakespeare validation text (NLL 2.0441, Distinct-3 0.897), yet immediately loop on `"the the the ..."`. Even on real data, `beam_b2` and `beam_b3` score slightly worse than Greedy (1.0105 vs. 1.0098) because `"That"` crowds `"The "` off the beam early and pays a slightly higher opening prefix cost before entering the same `"the "` cycle as Greedy. On word bigram, Greedy and all tested beam widths ($B = 2, 3, 5$) collapse to the exact same `"And the the the ..."` loop (NLL 1.7116, Distinct-3 0.062, vs. real 4.1427 and 0.964). At the other extreme, $T = 1.5$ hits Distinct-3 0.983 (char) and 1.000 (word) with unreadable output (NLL 3.1294 and 9.3202). Top-$p$ ($p = 0.9$) lands close to real Shakespeare on both metrics: NLL 1.8180 / Distinct-3 0.877 for char and NLL 4.2856 / Distinct-3 0.981 for word.
+- **Why sequence probability diverges from perceived quality:** High-probability text under a language model is predictable rather than informative. Natural dialogue constantly introduces unexpected words, names, and clause boundaries, which keeps per-token loss moderate (around 2.0 nats char, 4.1 nats word). Maximizing joint probability instead settles into the cheapest self-reinforcing loop, while finite smoothing mass across 12,897 word types makes raw random sampling (NLL 5.5344) wander into the tail too often.
+- **NLP takeaway:** Because maximizing sequence probability rewards degenerate repetition rather than readable text, modern LLMs rely on Nucleus (Top-$p$) and Top-$k$ sampling to cut off the unreliable long tail while keeping enough randomness to stay near human writing's entropy and diversity band.
 
 ### Unconstrained `<EOS>` and Beam Search Length Bias
 
-To observe how `<EOS>` interacts with decoding when `min_new_tokens = 0` and `stop_on_eos = True`, we ran Greedy, unnormalized Beam ($B=5$, $\gamma = 0$), length-normalized Beam ($B=5$, $\gamma = 1$), and Random Sampling (`20` seeds) from `"ROMEO:\n"` up to the same maximum lengths:
+To observe how `<EOS>` interacts with decoding when `min_new_tokens = 0` and `stop_on_eos = True`, I ran Greedy, unnormalized Beam ($B = 5$, $\gamma = 0$), length-normalized Beam ($B = 5$, $\gamma = 1$), and Random Sampling (20 seeds) from `"ROMEO:\n"` up to the same maximum lengths:
 
 | Model | Strategy | Mean length | `<EOS>` hit rate | Mean total $\log P$ | Mean NLL / tok |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -493,12 +491,10 @@ To observe how `<EOS>` interacts with decoding when `min_new_tokens = 0` and `st
 | Word bigram | Random ($T=1.0$) | 37.85 | 45% | −203.04 | 5.0644 |
 
 - **Hypothesis:** In general, unnormalized Beam Search favors shorter sequences because every added token adds a non-positive term $\log P \le 0$.
-- **Theoretical expectation:** Whenever `<EOS>` carries competitive probability early on, unnormalized Beam ($\gamma = 0$) terminates sooner than length-normalized Beam ($\gamma = 1$), which our unit test in `tests/test_decoding.py` verifies directly on a tiny 5-token model (`[EOS]` vs. `[A, A, A, A]`).
-- **Empirical result:** From `"ROMEO:\n"` on Tiny Shakespeare, neither Greedy nor either Beam variant ever hits `<EOS>` (`0%` across both models), whereas Random Sampling stops early on `85%` of char trials (mean length `85.55`) and `45%` of word trials (mean length `37.85`).
-- **Why Greedy and Beam never stopped here:** Because `split_passages` kept each blank-line separator attached to its passage, almost every `<EOS>` follows `\n\n`: $P(\text{<EOS>} \mid \text{"\textbackslash n\textbackslash n"}) = 0.9985$ (char) and `0.9978` (word), while $P(\text{<EOS>} \mid \text{":\textbackslash n"})$ and $P(\text{<EOS>} \mid \text{" "})$ are practically `0`. Greedy and Beam fall straight into the `"the the ..."` loop and never emit `\n\n`, whereas Random Sampling occasionally hits `\n\n` and then immediately picks `<EOS>`.
-- **NLP takeaway:** Whether `<EOS>` length bias triggers depends on the model's learned end-of-sequence probabilities. Standard decoders still keep `min_new_tokens` and length normalization enabled so length stays comparable across decoding strategies and early `<EOS>` truncation cannot dominate when `<EOS>` is probable.
-
----
+- **Theoretical expectation:** Whenever `<EOS>` carries competitive probability early on, unnormalized Beam ($\gamma = 0$) terminates sooner than length-normalized Beam ($\gamma = 1$), which my unit test in `tests/test_decoding.py` verifies directly on a tiny 5-token model (`[EOS]` vs. `[A, A, A, A]`).
+- **Empirical result:** From `"ROMEO:\n"` on Tiny Shakespeare, neither Greedy nor either Beam variant ever hits `<EOS>` (0% across both models), whereas Random Sampling stops early on 85% of char trials (mean length 85.55) and 45% of word trials (mean length 37.85).
+- **Why Greedy and Beam never stopped here:** Because `split_passages` kept each blank-line separator attached to its passage, almost every `<EOS>` follows `"\n\n"`: $P(\text{<EOS>} \mid \text{"\textbackslash n\textbackslash n"}) = 0.9985$ (char) and 0.9978 (word), whereas after `":\n"` or `"the "` it is virtually zero (1.42e-5 and 4.31e-6 for char; 4.71e-8 and 7.06e-9 for word, logged under `eos_diagnostics` in `results/section4/summary.json`). Greedy and Beam fall straight into the `"the the ..."` loop and never emit `"\n\n"`, whereas Random Sampling occasionally hits `"\n\n"` and then immediately picks `<EOS>`.
+- **NLP takeaway:** Whether `<EOS>` length bias triggers depends on the model's learned end-of-sequence probabilities. Standard decoders still keep `min_new_tokens` and length normalization available so sequence lengths stay comparable across strategies and early `<EOS>` truncation cannot dominate when `<EOS>` is probable.
 
 ### Reproducing Section 4
 

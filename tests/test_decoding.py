@@ -58,6 +58,14 @@ class DecodingTests(unittest.TestCase):
         p_all = top_p_probs(probs, p=1.0)
         np.testing.assert_allclose(p_all, probs, atol=1e-12)
 
+        # Float rounding: 0.7 + 0.2 = 0.8999999999999999 should still cut at token 2 for p=0.9.
+        p_round = top_p_probs(np.array([0.7, 0.2, 0.1]), p=0.9)
+        np.testing.assert_allclose(p_round, [7 / 9, 2 / 9, 0.0], atol=1e-12)
+
+        # p=1.0 should keep even tiny nonzero tail probabilities.
+        tiny = np.array([1.0 - 1e-15, 1e-15])
+        np.testing.assert_allclose(top_p_probs(tiny, p=1.0), tiny, atol=1e-16)
+
     def test_make_logit_fn_matches_ngram_and_softmax_models(self):
         # NGramModel (Bayesian bigram on vocab size 5: BOS=0, EOS=1, UNK=2, A=3, B=4)
         ngram = NGramModel(order=2, vocab_size=5, estimator="bayesian", alpha=0.5)
@@ -186,6 +194,60 @@ class DecodingTests(unittest.TestCase):
         self.assertAlmostEqual(distinct_ngram_ratio(["a", "a", "a", "a"], 1), 0.25)
         self.assertAlmostEqual(distinct_ngram_ratio(["a", "b", "a", "b"], 2), 2 / 3)
         self.assertEqual(distinct_ngram_ratio(["a"], 2), 0.0)
+
+    def test_mle_zero_prob_decoding(self):
+        # Vocab size 6: BOS=0, EOS=1, UNK=2, A=3, B=4, C=5.
+        # After A (3), only B (4) and A (3) occur; UNK (2), C (5), and EOS (1) have prob 0.
+        mle = NGramModel(order=2, vocab_size=6, estimator="mle")
+        mle.fit([[3, 4, 3, 3, 4]])
+        logit_fn = make_logit_fn(mle)
+
+        logits = logit_fn([3])
+        self.assertTrue(np.isneginf(logits[BOS_ID]))
+        self.assertTrue(np.isneginf(logits[UNK_ID]))
+        self.assertTrue(np.isneginf(logits[5]))
+
+        probs = logits_to_probs(logits)
+        expected = mle.predict_probs([3])
+        np.testing.assert_allclose(probs, expected, atol=1e-12)
+        self.assertEqual(probs[5], 0.0)
+
+        # k larger than the number of nonzero tokens keeps zero-prob tokens at 0.
+        k_probs = top_k_probs(probs, k=5)
+        np.testing.assert_allclose(k_probs, expected, atol=1e-12)
+        self.assertEqual(k_probs[5], 0.0)
+
+        p_probs = top_p_probs(probs, p=0.95)
+        self.assertAlmostEqual(float(p_probs.sum()), 1.0, places=12)
+        self.assertEqual(p_probs[5], 0.0)
+
+        # Beam width larger than nonzero count still decodes without selecting zero-prob tokens.
+        seq, log_p = beam_search_decode(mle, [3], max_new_tokens=4, beam_width=5, min_new_tokens=4)
+        self.assertEqual(len(seq), 4)
+        self.assertTrue(math.isfinite(log_p))
+        self.assertNotIn(5, seq)
+
+    def test_beam_width_one_matches_greedy(self):
+        ngram = NGramModel(order=2, vocab_size=5, estimator="bayesian", alpha=0.5)
+        ngram.fit([[3, 4, 3, 4], [3, 3, 4]])
+
+        sm = SoftmaxBigramModel(vocab_size=5)
+        sm.W = np.array([
+            [-5.0, -1.0, -4.0, 2.0, 1.0],
+            [-5.0, 0.0, -4.0, 0.5, 0.5],
+            [-5.0, -1.0, -4.0, 1.0, 0.0],
+            [-5.0, 2.5, -4.0, 0.5, 2.0],
+            [-5.0, -1.5, -4.0, 2.0, 0.5],
+        ])
+
+        for model in (ngram, sm):
+            for min_new in (0, 6):
+                g_seq, g_lp = greedy_decode(model, [BOS_ID], max_new_tokens=6, min_new_tokens=min_new)
+                b_seq, b_lp = beam_search_decode(
+                    model, [BOS_ID], max_new_tokens=6, beam_width=1, min_new_tokens=min_new
+                )
+                self.assertEqual(b_seq, g_seq)
+                self.assertAlmostEqual(b_lp, g_lp, places=12)
 
 
 if __name__ == "__main__":
