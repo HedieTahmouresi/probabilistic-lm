@@ -546,7 +546,7 @@ At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appen
 - **Cross-entropy (bits/token):** $H = -\frac{1}{N}\sum_{t=1}^N \log_2 p_t(y_t) = \text{NLL} / \ln 2$.
 - **Perplexity:** $\text{PPL} = \exp(\text{NLL}) = 2^H$.
 - **Bits per Byte (BPB):** $\text{BPB} = \frac{\sum_d N_d H_d}{\sum_d B_d}$, where $B_d = \text{len}(\text{raw\_text}_d.\text{encode}(\text{"utf-8"}))$. Our `is_lossless` and `bits_per_byte` helpers reject any `<UNK>` token or decode mismatch with a `ValueError`.
-- **Top-1 and Top-5 accuracy:** fraction of steps where $y_t$ is in the highest $k$ probabilities (ties broken by ascending token ID).
+- **Top-1 and Top-5 accuracy:** expected Top-$k$ credit under uniform random tie-breaking via `top_k_accuracy_step`. If $n_{\text{greater}}$ tokens strictly beat $p_t(y_t)$ and $n_{\text{equal}}$ tokens tie $p_t(y_t)$, the step scores $1$ when $n_{\text{greater}} + n_{\text{equal}} \le k$, $0$ when $n_{\text{greater}} \ge k$, and $(k - n_{\text{greater}}) / n_{\text{equal}}$ when ties straddle $k$ (so a uniform distribution over $V - 1$ targets always scores $k / (V - 1)$, independent of frequency-sorted token IDs).
 - **Multi-class Brier score ($\in [0, 2]$):** $\text{BS} = \frac{1}{N}\sum_{t=1}^N \sum_{j=0}^{V-1}(p_t(j) - \mathbf{1}[j = y_t])^2 = \frac{1}{N}\sum_{t=1}^N \big(\|p_t\|_2^2 - 2p_t(y_t) + 1\big)$.
 
 For $D$ passages where document $d$ has $N_d$ predicted tokens and mean metric $m_d$, we report **token-level** averages ($\sum_d N_d m_d / \sum_d N_d$) and **document-level** averages ($\frac{1}{D}\sum_d m_d$) separately. Official document-level perplexity is $\exp(\overline{\text{NLL}}_{\text{doc}})$ (the geometric mean of per-document perplexities). We also record the arithmetic mean and median of per-document $\text{PPL}_d$ to quantify Jensen's inequality and outlier sensitivity.
@@ -561,13 +561,13 @@ We evaluated seven models trained on the training split only: character unigram,
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Char unigram | 3.3341 | 3.5227 | 4.8101 | 28.05 | 33.87 | 36.17 | 30.85 | 0.152 | 0.401 | 0.9452 | 0.9551 |
 | Char bigram | 2.4876 | 2.4994 | 3.5888 | 12.03 | 12.18 | 12.33 | 11.92 | 0.264 | 0.656 | 0.8526 | 0.8485 |
-| Char trigram | 2.0272 | 2.0164 | 2.9246 | 7.59 | 7.51 | 7.98 | 7.36 | 0.390 | 0.763 | 0.7415 | 0.7263 |
+| Char trigram | 2.0272 | 2.0164 | 2.9246 | 7.59 | 7.51 | 7.98 | 7.36 | 0.390 | 0.764 | 0.7415 | 0.7263 |
 | Char softmax bigram | 2.5150 | 2.5299 | 3.6284 | 12.37 | 12.55 | 12.70 | 12.31 | 0.264 | 0.656 | 0.8528 | 0.8488 |
 | Word unigram | 4.8425 | 4.9705 | 6.9863 | 126.79 | 144.09 | 198.08 | 127.80 | 0.365 | 0.505 | 0.8592 | 0.8885 |
-| Word bigram | 4.1688 | 4.0552 | 6.0142 | 64.63 | 57.69 | 141.56 | 55.79 | 0.420 | 0.579 | 0.6643 | 0.6429 |
-| Word trigram | 4.5877 | 4.4905 | 6.6187 | 98.27 | 89.16 | 227.39 | 87.44 | 0.416 | 0.620 | 0.6889 | 0.6776 |
+| Word bigram | 4.1688 | 4.0552 | 6.0142 | 64.63 | 57.69 | 141.56 | 55.79 | 0.419 | 0.552 | 0.6643 | 0.6429 |
+| Word trigram | 4.5877 | 4.4905 | 6.6187 | 98.27 | 89.16 | 227.39 | 87.44 | 0.414 | 0.551 | 0.6889 | 0.6776 |
 
-Every model satisfies $H = \text{NLL}/\ln 2$, $\text{PPL} = \exp(\text{NLL})$, and $\text{BS} \in [0, 2]$. `char_softmax_bigram` matches Section 3's validation NLL (`2.5150`) and nearly matches `char_bigram_bayes` on Top-1 (`0.264`), Top-5 (`0.656`), and Brier score (`0.8528` vs. `0.8526`). `word_trigram` beats `word_bigram` on Top-5 accuracy (`0.620` vs. `0.579`) even though its NLL (`4.5877` vs. `4.1688`) and Brier score (`0.6889` vs. `0.6643`) are worse, because unseen trigram contexts fall back to a flat $1/12,896$ distribution that hurts log loss heavily on hard words while seen trigram contexts sharpen predictions on common continuations.
+Every model satisfies $H = \text{NLL}/\ln 2$, $\text{PPL} = \exp(\text{NLL})$, and $\text{BS} \in [0, 2]$. `char_softmax_bigram` matches Section 3's validation NLL (2.5150) and nearly matches `char_bigram_bayes` on Top-1 (0.264), Top-5 (0.656), and Brier score (0.8528 vs. 0.8526). With order-invariant tie-breaking, `word_bigram_bayes` stays ahead of `word_trigram_bayes` on every metric (NLL 4.1688 vs. 4.5877, Brier 0.6643 vs. 0.6889, Top-1 0.419 vs. 0.414, and Top-5 0.552 vs. 0.551): seen trigram contexts sharpen common continuations, while the 9.39% unseen trigram contexts fall back to uniform $1/12,896$ and receive only $5/12,896$ Top-5 credit instead of arbitrary low-ID hits.
 
 ![Token-level vs. document-level metrics and per-document NLL vs. passage length](results/section5/doc_vs_token_metrics.png)
 
@@ -607,28 +607,28 @@ The secondary subset contains only the `181` validation passages (`25.1%` of doc
 
 ### Teacher Forcing vs. Autoregressive Rollout and Context Shift
 
-To measure exposure bias, we took all validation passages with length $\ge m + H$ (`540` passages for char with $m=20, H=30$; `392` passages for word with $m=10, H=20$) and rolled out each model under **Teacher Forcing (TF)**, **AR-Greedy**, **AR-Random ($T=1.0$)**, and **AR-Top-$p$ ($p=0.9$)** with `SEED = 42` (`min_new_tokens = H`, `<BOS>` and `<UNK>` banned). All true-token metrics score the ground-truth next token under the model's current rollout context.
+To measure exposure bias, we took all validation passages with length $\ge m + H$ (540 passages for char with $m=20, H=30$; 392 passages for word with $m=10, H=20$) and rolled out each model under **Teacher Forcing (TF)**, **AR-Greedy**, **AR-Random ($T=1.0$)**, and **AR-Top-$p$ ($p=0.9$)** with `SEED = 42` (`min_new_tokens = H`, `<BOS>` and `<UNK>` banned during token selection). All true-token metrics (`true_nll`, `true_brier`, `true_top1`, `true_top5`) evaluate the raw model distribution $P(\cdot \mid h_t)$ against the ground-truth next token so every metric scores the same distribution and step 1 matches `evaluate_passages`. During autoregressive rollout, `_pick_ar_token` masks `<BOS>`, `<EOS>`, and `<UNK>` to keep the rollout at length $H$, and Greedy breaks exact ties uniformly at random rather than picking low frequency-sorted IDs; `exact_match` compares that chosen token to the ground truth, so it can differ slightly from `true_top1` when the raw top-1 token is `<EOS>` or `<UNK>`.
 
-| Model | Mode | True NLL | Self NLL | True Top-1 | Exact match | Unseen ctx | Unique ctx | TV vs. TF | JSD vs. TF (bits) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char trigram | TF | 1.993 | 1.993 | 0.386 | 1.000 | 0.000 | 635 | 0.000 | 0.000 |
-| Char trigram | Greedy | 5.815 | 1.028 | 0.110 | 0.110 | 0.000 | 234 | 0.825 | 0.607 |
-| Char trigram | Top-$p$ | 5.781 | 1.811 | 0.107 | 0.079 | 0.002 | 620 | 0.160 | 0.056 |
-| Char trigram | Random | 5.764 | 2.082 | 0.101 | 0.070 | 0.020 | 1,191 | 0.173 | 0.064 |
-| Char softmax bigram | TF | 2.472 | 2.472 | 0.263 | 1.000 | 0.000 | 57 | 0.000 | 0.000 |
-| Char softmax bigram | Greedy | 4.081 | 1.347 | 0.096 | 0.096 | 0.000 | 36 | 0.547 | 0.328 |
-| Char softmax bigram | Top-$p$ | 4.190 | 2.264 | 0.098 | 0.074 | 0.000 | 53 | 0.065 | 0.012 |
-| Char softmax bigram | Random | 4.314 | 2.556 | 0.093 | 0.065 | 0.000 | 65 | 0.102 | 0.030 |
-| Word bigram | TF | 4.037 | 4.037 | 0.404 | 1.000 | 0.024 | 997 | 0.000 | 0.000 |
-| Word bigram | Greedy | 10.367 | 1.757 | 0.228 | 0.229 | 0.002 | 138 | 0.555 | 0.445 |
-| Word bigram | Top-$p$ | 9.068 | 4.330 | 0.238 | 0.157 | 0.002 | 2,007 | 0.287 | 0.187 |
-| Word bigram | Random | 8.623 | 5.427 | 0.247 | 0.128 | 0.002 | 2,943 | 0.391 | 0.262 |
-| Word trigram | TF | 4.319 | 4.319 | 0.422 | 1.000 | 0.069 | 2,403 | 0.000 | 0.000 |
-| Word trigram | Greedy | 9.221 | 2.000 | 0.224 | 0.245 | 0.053 | 398 | 0.781 | 0.620 |
-| Word trigram | Top-$p$ | 8.764 | 7.468 | 0.099 | 0.071 | 0.653 | 6,308 | 0.745 | 0.621 |
-| Word trigram | Random | 8.817 | 8.146 | 0.080 | 0.050 | 0.744 | 6,821 | 0.807 | 0.691 |
+| Model | Mode | True NLL | Self NLL | True Top-1 | True Top-5 | Exact match | Unseen ctx | Unique ctx | TV vs. TF | JSD vs. TF (bits) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Char trigram | TF | 1.993 | 1.993 | 0.386 | 0.767 | 1.000 | 0.000 | 635 | 0.000 | 0.000 |
+| Char trigram | Greedy | 5.815 | 1.028 | 0.110 | 0.365 | 0.110 | 0.000 | 234 | 0.825 | 0.607 |
+| Char trigram | Top-$p$ | 5.781 | 1.811 | 0.107 | 0.309 | 0.079 | 0.002 | 620 | 0.160 | 0.056 |
+| Char trigram | Random | 5.764 | 2.082 | 0.101 | 0.296 | 0.070 | 0.020 | 1,191 | 0.173 | 0.064 |
+| Char softmax bigram | TF | 2.472 | 2.472 | 0.263 | 0.664 | 1.000 | 0.000 | 57 | 0.000 | 0.000 |
+| Char softmax bigram | Greedy | 4.081 | 1.347 | 0.096 | 0.379 | 0.096 | 0.000 | 36 | 0.547 | 0.328 |
+| Char softmax bigram | Top-$p$ | 4.190 | 2.264 | 0.098 | 0.347 | 0.074 | 0.000 | 53 | 0.065 | 0.012 |
+| Char softmax bigram | Random | 4.314 | 2.556 | 0.093 | 0.327 | 0.065 | 0.000 | 65 | 0.102 | 0.030 |
+| Word bigram | TF | 4.037 | 4.037 | 0.403 | 0.552 | 1.000 | 0.024 | 997 | 0.000 | 0.000 |
+| Word bigram | Greedy | 10.327 | 1.757 | 0.229 | 0.280 | 0.229 | 0.002 | 155 | 0.553 | 0.443 |
+| Word bigram | Top-$p$ | 9.068 | 4.330 | 0.234 | 0.317 | 0.157 | 0.002 | 2,007 | 0.287 | 0.187 |
+| Word bigram | Random | 8.623 | 5.427 | 0.240 | 0.323 | 0.128 | 0.002 | 2,943 | 0.391 | 0.262 |
+| Word trigram | TF | 4.319 | 4.319 | 0.418 | 0.573 | 1.000 | 0.069 | 2,403 | 0.000 | 0.000 |
+| Word trigram | Greedy | 9.229 | 2.070 | 0.221 | 0.281 | 0.221 | 0.062 | 887 | 0.782 | 0.621 |
+| Word trigram | Top-$p$ | 8.764 | 7.468 | 0.098 | 0.133 | 0.071 | 0.653 | 6,308 | 0.745 | 0.621 |
+| Word trigram | Random | 8.817 | 8.146 | 0.078 | 0.107 | 0.050 | 0.744 | 6,821 | 0.807 | 0.691 |
 
-At horizon step $t = 1$, TF and all three AR modes are identical on every model because they still share the true prompt (e.g., `char_trigram_bayes`: `true_nll = 1.830`, `top1 = 0.443`). Divergence begins immediately at step $t = 2$ (char trigram `true_nll` jumps from `2.038` under TF to `4.196` Greedy, `4.725` Top-$p$, and `4.825` Random).
+At horizon step $t = 1$, TF and all three AR modes are identical on every model because they still share the true prompt (for `char_trigram_bayes`, true NLL is 1.830 and Top-1 is 0.443). Divergence begins at step $t = 2$, where `char_trigram_bayes` true NLL jumps from 2.038 under TF to 4.196 (Greedy), 4.725 (Top-$p$), and 4.825 (Random).
 
 ![True-token NLL and Top-1 accuracy across rollout steps](results/section5/tf_vs_ar_horizon.png)
 
@@ -637,9 +637,9 @@ At horizon step $t = 1$, TF and all three AR modes are identical on every model 
 - **Hypothesis:** Under autoregressive rollout, Greedy should collapse into a narrow set of repetitive, overconfident contexts (low self-NLL, large context shift), while sampling should drift into broader and increasingly unseen contexts.
 - **Theoretical expectation:** Once a single generated token deviates from the ground truth, the Markov context diverges from the training/TF distribution. Because errors compound step by step, true-token NLL rises and Top-1 accuracy falls as horizon $t$ grows.
 - **Empirical result:** Both failure modes appear in the results:
-  - **Greedy collapse:** On all four models, Greedy cuts self-NLL roughly in half relative to TF (`1.993 → 1.028` char trigram; `4.037 → 1.757` word bigram; `4.319 → 2.000` word trigram) while slashing unique contexts (`635 → 234` char trigram; `997 → 138` word bigram; `2,403 → 398` word trigram) and driving huge divergence from TF (`TV = 0.825` char trigram, `0.781` word trigram). On word bigram, Greedy's true-token NLL climbs past `12.3` by step `20`.
-  - **Sampling drift:** On dense single-character contexts (`char_softmax_bigram`), Top-$p$ stays close to the TF context distribution (`TV = 0.065`, `JSD = 0.012` bits, `0%` unseen). On sparse `word_trigram_bayes`, however, sampling runs straight off the support: Random visits **`74.4%` unseen contexts** overall (`99.2%` by step `20`) and Top-$p$ visits **`65.3%` unseen** (`94.9%` by step `20`), collapsing Top-1 accuracy from `0.422` (TF) to `0.080` (Random) and `0.099` (Top-$p$).
-- **Why they differ:** The zigzag in word-bigram TF Top-1 accuracy comes from our lossless tokenizer alternating between words and whitespace tokens, which also keeps word-bigram AR Top-1 near `0.23` (spaces are easy to match even after the text diverges). On word bigram, banning `<UNK>` actually lowers the AR unseen-context rate (`0.024 → 0.002`) because the model can never generate `<UNK>` into its own context. Word trigram has no backoff here, so once sampling forms one unfamiliar word-space pair, predictions fall back to uniform $1/12,896$ and Top-1 drops near zero (`0.000` Random, `0.003` Top-$p$ at step `20`).
+  - **Greedy collapse:** On all four models, Greedy cuts self-NLL roughly in half relative to TF (1.993 to 1.028 on char trigram; 4.037 to 1.757 on word bigram; 4.319 to 2.070 on word trigram) while shrinking unique contexts (635 to 234 on char trigram; 997 to 155 on word bigram; 2,403 to 887 on word trigram) and driving large divergence from TF (TV 0.825 on char trigram, 0.782 on word trigram). On word bigram, Greedy's true-token NLL reaches 12.02 by step 20.
+  - **Sampling drift:** On dense single-character contexts (`char_softmax_bigram`), Top-$p$ stays close to the TF context distribution (TV 0.065, JSD 0.012 bits, 0% unseen). On sparse `word_trigram_bayes`, sampling runs off the training support: Random visits 74.4% unseen contexts overall (99.2% by step 20) and Top-$p$ visits 65.3% unseen (94.9% by step 20), dropping Top-1 from 0.418 (TF) to 0.078 (Random) and 0.098 (Top-$p$) and Top-5 from 0.573 to 0.107 (Random) and 0.133 (Top-$p$).
+- **Why they differ:** The zigzag in word-bigram TF Top-1 accuracy comes from our lossless tokenizer alternating between words and whitespace tokens, which also keeps word-bigram AR Top-1 near 0.23 (spaces are easy to match even after the text diverges). On word bigram, banning `<UNK>` lowers the AR unseen-context rate (0.024 to 0.002) because the model cannot generate `<UNK>` into its own context. Word trigram has no backoff here, so once sampling forms an unfamiliar word-space pair, predictions fall back to uniform $1/12,896$ and step-20 Top-1 drops near zero (0.0001 Random, 0.003 Top-$p$).
 - **NLP takeaway:** Strong Teacher Forcing metrics do not guarantee stable autoregressive generation. Greedy decoding hides context collapse behind very low self-NLL, while sparse high-order models fall apart under sampling once they step outside training contexts. Tracking both TF evaluation and AR rollout diagnostics separates local next-token accuracy from long-horizon stability.
 
 ---

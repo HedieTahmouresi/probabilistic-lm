@@ -124,7 +124,7 @@ def run_gd_vs_sgd(datasets):
 
         t0 = time.perf_counter()
         gd = SoftmaxBigramModel(d["vocab_size"])
-        gd_hist = gd.fit_gd(d["counts"], lr=lr, num_steps=steps, val_pairs=val_pairs, record_every=20)
+        gd_hist = gd.fit_gd(d["counts"], lr=lr, num_steps=steps, val_pairs=val_pairs, record_every=1)
         trained_gd[name] = gd
         histories[(name, "gd")] = {"lr": lr, "history": gd_hist}
 
@@ -362,7 +362,7 @@ def plot_gd_vs_sgd(histories, mle_summaries):
                 continue
             hist = info["history"]
             if opt == "gd":
-                pts = [h for h in hist if h["step"] <= 40]
+                pts = [h for h in hist if h["step"] <= 20]
                 ax.plot([h["step"] for h in pts], [h["val_nll"] for h in pts], "k-", lw=2, label=f"GD (lr={info['lr']})")
             else:
                 ax.plot([h["epoch"] for h in hist], [h["val_nll"] for h in hist], "o--", label=f"SGD B={info['batch_size']} (lr={info['lr']})")

@@ -8,6 +8,7 @@ import numpy as np
 from probabilistic_lm.context_shift import (
     compare_tf_vs_ar,
     jensen_shannon,
+    rollout_mode,
     total_variation,
 )
 from probabilistic_lm.count_models import NGramModel
@@ -16,11 +17,11 @@ from probabilistic_lm.evaluation import (
     brier_score_step,
     cross_entropy_from_prob,
     evaluate_passages,
-    is_in_top_k,
     is_lossless,
     make_prob_fn,
     nll_from_prob,
     perplexity,
+    top_k_accuracy_step,
 )
 from probabilistic_lm.softmax_bigram import (
     SoftmaxBigramModel,
@@ -57,11 +58,36 @@ class EvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(brier_score_step([1 / 3, 1 / 3, 1 / 3], 0), 2 / 3, places=12)
         self.assertAlmostEqual(brier_score_step([1.0, 0.0, 0.0], 1), 2.0, places=12)
 
-        # Tie-breaking in is_in_top_k is ascending by token ID (works on lists and arrays).
+        # Expected Top-k credit under uniform random tie-breaking (works on lists and arrays).
         tied = [0.1, 0.3, 0.3, 0.3]
-        self.assertTrue(is_in_top_k(tied, 1, 2))
-        self.assertTrue(is_in_top_k(tied, 2, 2))
-        self.assertFalse(is_in_top_k(tied, 3, 2))
+        self.assertEqual(top_k_accuracy_step(tied, 0, 2), 0.0)
+        for tid in (1, 2, 3):
+            self.assertAlmostEqual(top_k_accuracy_step(tied, tid, 1), 1 / 3, places=12)
+            self.assertAlmostEqual(top_k_accuracy_step(tied, tid, 2), 2 / 3, places=12)
+            self.assertEqual(top_k_accuracy_step(tied, tid, 3), 1.0)
+
+    def test_top_k_uniform_distribution_is_order_invariant(self):
+        # Uniform distribution over V tokens scores k / V regardless of token ID ordering.
+        v = 10
+        uniform = np.full(v, 1.0 / v)
+        for k in (1, 3, 5, 10):
+            for tid in range(v):
+                self.assertAlmostEqual(top_k_accuracy_step(uniform, tid, k), k / v, places=12)
+
+        # Unseen NGramModel context (P(BOS)=0, uniform over 1..V-1) scores k / (V - 1).
+        def unseen_probs(_history):
+            p = np.zeros(8)
+            p[1:] = 1.0 / 7.0
+            return p
+
+        passages = [[3, 4, 5, 6, 7]]
+        res = evaluate_passages(unseen_probs, passages, top_k=5, include_eos=True)
+        self.assertAlmostEqual(res["token_level"]["top1_acc"], 1 / 7, places=12)
+        self.assertAlmostEqual(res["token_level"]["topk_acc"], 5 / 7, places=12)
+
+        summary, _ = rollout_mode(unseen_probs, passages, prompt_len=2, horizon=3, mode="random", top_k=5, seed=7)
+        self.assertAlmostEqual(summary["overall_true_top1"], 1 / 7, places=12)
+        self.assertAlmostEqual(summary["overall_true_topk"], 5 / 7, places=12)
 
     def test_doc_vs_token_averages_and_jensen_inequality(self):
         # Vocab indices: 0=BOS, 1=EOS, 2=UNK, 3=a, 4=b

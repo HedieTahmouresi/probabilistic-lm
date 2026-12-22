@@ -7,7 +7,7 @@ import numpy as np
 
 from probabilistic_lm.count_models import NGramModel
 from probabilistic_lm.decoding import top_p_probs
-from probabilistic_lm.evaluation import brier_score_step, is_in_top_k, make_prob_fn, nll_from_prob
+from probabilistic_lm.evaluation import brier_score_step, make_prob_fn, nll_from_prob, top_k_accuracy_step
 from probabilistic_lm.statistics import entropy, token_probabilities
 from probabilistic_lm.tokenization import BOS_ID, EOS_ID, UNK_ID
 
@@ -51,7 +51,9 @@ def _pick_ar_token(probs, mode, top_p, rng):
         raise ValueError("No allowed tokens available for autoregressive rollout")
 
     if mode == "greedy":
-        return int(np.argmax(masked))
+        # Break exact ties uniformly at random instead of favoring low frequency-sorted IDs.
+        best = np.flatnonzero(masked == masked.max())
+        return int(best[0]) if len(best) == 1 else int(rng.choice(best))
     masked = masked / total
     if mode == "top_p":
         masked = top_p_probs(masked, top_p)
@@ -90,8 +92,8 @@ def rollout_mode(model, passages, prompt_len, horizon, mode,
 
             per_step["true_nll"][step] += nll_from_prob(float(probs[true_tok]))
             per_step["true_brier"][step] += brier_score_step(probs, true_tok)
-            per_step["true_top1"][step] += float(true_tok == int(np.argmax(probs)))
-            per_step["true_topk"][step] += float(is_in_top_k(probs, true_tok, top_k))
+            per_step["true_top1"][step] += top_k_accuracy_step(probs, true_tok, 1)
+            per_step["true_topk"][step] += top_k_accuracy_step(probs, true_tok, top_k)
 
             ctx, is_seen = _context_and_seen(model, history, seen_contexts)
             visited_contexts[ctx] += 1

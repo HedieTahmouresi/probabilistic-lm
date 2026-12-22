@@ -46,13 +46,17 @@ def perplexity(mean_nll):
     return math.inf if math.isinf(mean_nll) else math.exp(mean_nll)
 
 
-def is_in_top_k(probs, target_id, k):
-    """Check whether target_id is in the top k (ascending token ID breaks ties)."""
+def top_k_accuracy_step(probs, target_id, k):
+    """Expected Top-k credit in [0, 1] under uniform random tie-breaking."""
     arr = np.asarray(probs, dtype=float)
     p_y = arr[target_id]
-    # Count how many tokens rank ahead of target_id without sorting the full vocab.
-    rank = int(np.sum(arr > p_y)) + int(np.sum(arr[:target_id] == p_y))
-    return rank < k
+    n_greater = int(np.sum(arr > p_y))
+    if n_greater >= k:
+        return 0.0
+    n_equal = int(np.sum(arr == p_y))
+    if n_greater + n_equal <= k:
+        return 1.0
+    return (k - n_greater) / n_equal
 
 
 def brier_score_step(probs, target_id):
@@ -89,7 +93,7 @@ def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
         seq.append(EOS_ID)
 
     nll_sum = bits_sum = brier_sum = 0.0
-    top1_hits = topk_hits = 0
+    top1_hits = topk_hits = 0.0
     for i in range(ctx_len, len(seq)):
         probs = np.asarray(prob_fn(seq[:i]), dtype=float)
         target = seq[i]
@@ -97,8 +101,8 @@ def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
 
         nll_sum += nll_from_prob(p_y)
         bits_sum += cross_entropy_from_prob(p_y)
-        top1_hits += int(target == int(np.argmax(probs)))
-        topk_hits += int(is_in_top_k(probs, target, top_k))
+        top1_hits += top_k_accuracy_step(probs, target, 1)
+        topk_hits += top_k_accuracy_step(probs, target, top_k)
         brier_sum += brier_score_step(probs, target)
 
     return len(seq) - ctx_len, nll_sum, bits_sum, top1_hits, topk_hits, brier_sum
@@ -132,8 +136,8 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
     if context_len is None:
         context_len = model.order - 1 if isinstance(model, NGramModel) else 1
 
-    tot_tokens = tot_top1 = tot_topk = 0
-    tot_nll = tot_bits = tot_brier = 0.0
+    tot_tokens = 0
+    tot_nll = tot_bits = tot_top1 = tot_topk = tot_brier = 0.0
     per_doc, used_raw = [], []
 
     for idx, passage in enumerate(encoded_passages):
