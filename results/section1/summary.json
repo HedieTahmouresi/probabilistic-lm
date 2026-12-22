@@ -32,11 +32,16 @@
         141628,
         79233
       ],
+      "top_two_shares": [
+        0.15258628955712397,
+        0.08536355438528824
+      ],
       "lags": [
         {
           "tokenizer": "character",
           "lag": 1,
           "num_pairs": 922406,
+          "right_entropy_bits": 4.748700303084401,
           "cond_entropy_bits": 3.522085908244004,
           "mi_bits": 1.2266143948404025,
           "joint_xy": 0.002058746365483312,
@@ -47,6 +52,7 @@
           "tokenizer": "character",
           "lag": 2,
           "num_pairs": 916629,
+          "right_entropy_bits": 4.732630519351501,
           "cond_entropy_bits": 4.123418046485458,
           "mi_bits": 0.6092124728660373,
           "joint_xy": 0.019941546689009403,
@@ -57,6 +63,7 @@
           "tokenizer": "character",
           "lag": 3,
           "num_pairs": 910852,
+          "right_entropy_bits": 4.713314222448207,
           "cond_entropy_bits": 4.388803167695156,
           "mi_bits": 0.324511054753074,
           "joint_xy": 0.016765621637763326,
@@ -67,6 +74,7 @@
           "tokenizer": "character",
           "lag": 4,
           "num_pairs": 905075,
+          "right_entropy_bits": 4.693828977202913,
           "cond_entropy_bits": 4.487840328412213,
           "mi_bits": 0.20598864879065773,
           "joint_xy": 0.01725934314835787,
@@ -77,6 +85,7 @@
           "tokenizer": "character",
           "lag": 5,
           "num_pairs": 899298,
+          "right_entropy_bits": 4.679190239024672,
           "cond_entropy_bits": 4.530338964332908,
           "mi_bits": 0.14885127469178042,
           "joint_xy": 0.014509094871777765,
@@ -85,8 +94,31 @@
         },
         {
           "tokenizer": "character",
+          "lag": 6,
+          "num_pairs": 893521,
+          "right_entropy_bits": 4.661441580124046,
+          "cond_entropy_bits": 4.545554604773704,
+          "mi_bits": 0.1158869753503523,
+          "joint_xy": 0.015004683717562318,
+          "cond_y_given_x": 0.09496589387789796,
+          "indicator_cov": 0.001087681126873451
+        },
+        {
+          "tokenizer": "character",
+          "lag": 8,
+          "num_pairs": 881971,
+          "right_entropy_bits": 4.621799261536391,
+          "cond_entropy_bits": 4.552694447781683,
+          "mi_bits": 0.06910481375470363,
+          "joint_xy": 0.014277113419828997,
+          "cond_y_given_x": 0.09065514758819294,
+          "indicator_cov": 0.00025609832419425625
+        },
+        {
+          "tokenizer": "character",
           "lag": 10,
           "num_pairs": 870460,
+          "right_entropy_bits": 4.5902604553267885,
           "cond_entropy_bits": 4.549056395504243,
           "mi_bits": 0.04120405982255063,
           "joint_xy": 0.013715736507134159,
@@ -109,11 +141,16 @@
         141597,
         21234
       ],
+      "top_two_shares": [
+        0.3736295342461416,
+        0.05602978544872116
+      ],
       "lags": [
         {
           "tokenizer": "word",
           "lag": 1,
           "num_pairs": 373200,
+          "right_entropy_bits": 6.425401665221008,
           "cond_entropy_bits": 4.749478937789682,
           "mi_bits": 1.6759227274287318,
           "joint_xy": 0.0,
@@ -124,6 +161,7 @@
           "tokenizer": "word",
           "lag": 2,
           "num_pairs": 367423,
+          "right_entropy_bits": 6.45566035703222,
           "cond_entropy_bits": 3.6765120235559774,
           "mi_bits": 2.7791483334778664,
           "joint_xy": 0.01516508220770066,
@@ -134,6 +172,7 @@
           "tokenizer": "word",
           "lag": 3,
           "num_pairs": 361646,
+          "right_entropy_bits": 6.4446390261863,
           "cond_entropy_bits": 5.103207683185336,
           "mi_bits": 1.3414313429972207,
           "joint_xy": 0.03146723591578505,
@@ -144,6 +183,7 @@
           "tokenizer": "word",
           "lag": 4,
           "num_pairs": 355944,
+          "right_entropy_bits": 6.393783265990008,
           "cond_entropy_bits": 4.495440903298324,
           "mi_bits": 1.8983423626930955,
           "joint_xy": 0.014752320589755692,
@@ -154,6 +194,7 @@
           "tokenizer": "word",
           "lag": 5,
           "num_pairs": 350242,
+          "right_entropy_bits": 6.430315137979273,
           "cond_entropy_bits": 5.231761046877243,
           "mi_bits": 1.1985540911014325,
           "joint_xy": 0.029216941429069044,
@@ -162,8 +203,31 @@
         },
         {
           "tokenizer": "word",
+          "lag": 6,
+          "num_pairs": 344546,
+          "right_entropy_bits": 6.389423192158016,
+          "cond_entropy_bits": 4.897999931524068,
+          "mi_bits": 1.4914232606336766,
+          "joint_xy": 0.014479924306188434,
+          "cond_y_given_x": 0.03806798672313151,
+          "indicator_cov": -0.0033879082447776793
+        },
+        {
+          "tokenizer": "word",
+          "lag": 8,
+          "num_pairs": 333265,
+          "right_entropy_bits": 6.4018120679301935,
+          "cond_entropy_bits": 5.129031630986103,
+          "mi_bits": 1.2727804369462075,
+          "joint_xy": 0.014099890477547897,
+          "cond_y_given_x": 0.03721655934928442,
+          "indicator_cov": -0.003485501475126603
+        },
+        {
+          "tokenizer": "word",
           "lag": 10,
           "num_pairs": 322195,
+          "right_entropy_bits": 6.4180288257877764,
           "cond_entropy_bits": 5.2487749023377015,
           "mi_bits": 1.1692539234516628,
           "joint_xy": 0.014171542078554913,

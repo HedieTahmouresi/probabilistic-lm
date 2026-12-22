@@ -16,12 +16,17 @@ def load_gutenberg_text(path):
     end_match = re.search(r"\*\*\* END OF .*?\*\*\*", text)
     start = start_match.end() if start_match else 0
     end = end_match.start() if end_match else len(text)
-    return text[start:end]
+    return text[start:end].lstrip("\r\n")
 
 
 def split_passages(text):
     """Split text into passages on blank lines while keeping exact text intact."""
     parts = re.split(r"(\n{2,})", text)
+    # Keep leading blank lines attached to the first passage so no blank-only passage is created.
+    if len(parts) >= 3 and parts[0] == "":
+        parts[2] = parts[1] + parts[2]
+        parts = parts[2:]
+
     passages = []
     for i in range(0, len(parts), 2):
         chunk = parts[i]

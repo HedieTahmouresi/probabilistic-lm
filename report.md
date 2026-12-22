@@ -4,7 +4,7 @@
 
 ### Data Split and Tokenization Conventions
 
-We split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages at blank lines (`\n\n`), keeping each blank-line separator attached to the end of its passage so concatenating all passages recovers the original file byte-for-byte. We then split the 7,222 passages sequentially into 80% train, 10% validation, and 10% test before fitting any vocabulary:
+I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages at blank lines (`\n\n`), keeping each blank-line separator attached to the end of its passage so concatenating all passages recovers the original file byte-for-byte. Download URLs and `sha256sum -c data/SHA256SUMS` verification commands for both Tiny Shakespeare and the Section 7 Project Gutenberg corpus are recorded in `README.md`. Before fitting any vocabulary, the 7,222 passages are split sequentially into 80% train, 10% validation, and 10% test:
 
 | Split | Passages | Characters | Share of corpus |
 | --- | ---: | ---: | ---: |
@@ -12,15 +12,13 @@ We split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` 
 | Validation | 722 | 104,802 | 9.4% |
 | Test | 723 | 82,409 | 7.4% |
 
-All Section 1 statistics and vocabularies are computed on the **training split only**.
+All Section 1 vocabularies and corpus statistics are computed deterministically on the unpadded training split only (no `<BOS>`/`<EOS>` padding and no random seed).
 
-We built two lossless tokenizers from scratch:
-- **Character tokenizer:** splits text into individual Unicode characters (`list(text)`).
-- **Word tokenizer:** uses the pattern `[A-Za-z]+(?:['’][A-Za-z]+)*|\d+|\s+|.` to group English words (including internal apostrophes like `know't` and `we'll`), digit runs, whitespace runs, and individual punctuation characters.
+Two lossless tokenizers are built from scratch in `src/probabilistic_lm/tokenization.py`:
+- Character tokenizer (`tokenize_chars`): splits text into individual Unicode characters (`list(text)`).
+- Word tokenizer (`tokenize_words`): matches `[A-Za-z]+(?:['’][A-Za-z]+)*|\d+|\s+|.` to group English words (including internal apostrophes like `know't` and `we'll`), digit runs, whitespace runs, and individual punctuation characters.
 
-Because both tokenizers keep whitespace, case, and punctuation, joining their tokens reproduces the exact input string. Each vocabulary reserves three special IDs: `0 = <BOS>` (sequence start context), `1 = <EOS>` (end of passage), and `2 = <UNK>` (any token not seen in training). Training tokens start at ID `3` in descending frequency order. Any sequence containing `<UNK>` is no longer lossless, which matters later when comparing Bits per Byte in Section 5.
-
----
+Because both tokenizers keep whitespace, case, and punctuation, joining their tokens reproduces the exact input string. Each vocabulary reserves three special IDs: `0` for `<BOS>` (sequence start context), `1` for `<EOS>` (end of passage), and `2` for `<UNK>` (any token not seen in training). Training tokens start at ID `3` in descending frequency order. For the n-gram and Softmax models in Sections 2 and beyond, `add_boundaries(token_ids, order)` pads each non-empty passage with `(order - 1)` copies of `<BOS>` at the front and one `<EOS>` at the end. Any sequence containing `<UNK>` is no longer lossless, which matters when comparing Bits per Byte in Section 5.
 
 ### Marginal Statistics and Passage Lengths
 
@@ -33,50 +31,48 @@ Space (`" "`) is the most common token in both views: 141,628 times (15.26%) at 
 
 ![Training passage length ECDF](results/section1/passage_lengths.png)
 
----
-
 ### Within-Passage Dependence Across Lags
 
-For each lag $k \in \{1, 2, 3, 4, 5, 10\}$, we collect all ordered pairs $(x_i, x_{i+k})$ inside each training passage and compute the empirical joint distribution $P(X, Y)$, conditional entropy $H(Y \mid X)$, mutual information $I(X; Y) = H(Y) - H(Y \mid X)$, and the indicator covariance $\text{Cov}(\mathbf{1}[X=x], \mathbf{1}[Y=y]) = P(x, y) - P(x)P(y)$ for each tokenizer's top two tokens: `(" ", "e")` for characters and `(" ", "\n")` for words.
+For each lag $k \in \{1, 2, 3, 4, 5, 6, 8, 10\}$, I collect all ordered pairs $(x_i, x_{i+k})$ inside each training passage and compute the empirical joint distribution $P(X, Y)$, right-marginal entropy $H(Y_{\text{lag } k})$, conditional entropy $H(Y \mid X)$, mutual information $I(X; Y) = H(Y_{\text{lag } k}) - H(Y \mid X)$, and the indicator covariance $\text{Cov}(\mathbf{1}[X=x], \mathbf{1}[Y=y]) = P(x, y) - P(x)P(y)$ for each tokenizer's top two tokens: `(" ", "e")` for characters and `(" ", "\n")` for words.
 
 | Lag $k$ | Char pairs | Char $H(Y\mid X)$ | Char $I(X;Y)$ | Char Cov(`" "`, `"e"`) | Word pairs | Word $H(Y\mid X)$ | Word $I(X;Y)$ | Word Cov(`" "`, `"\n"`) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 922,406 | 3.5221 | 1.2266 | −0.011130 | 373,200 | 4.7495 | 1.6759 | −0.021588 |
-| 2 | 916,629 | 4.1234 | 0.6092 | +0.006623 | 367,423 | 3.6765 | 2.7791 | −0.007107 |
+| 1 | 922,406 | 3.5221 | 1.2266 | -0.011130 | 373,200 | 4.7495 | 1.6759 | -0.021588 |
+| 2 | 916,629 | 4.1234 | 0.6092 | +0.006623 | 367,423 | 3.6765 | 2.7791 | -0.007107 |
 | 3 | 910,852 | 4.3888 | 0.3245 | +0.003287 | 361,646 | 5.1032 | 1.3414 | +0.012712 |
-| 4 | 905,075 | 4.4878 | 0.2060 | +0.003609 | 355,944 | 4.4954 | 1.8983 | −0.003872 |
+| 4 | 905,075 | 4.4878 | 0.2060 | +0.003609 | 355,944 | 4.4954 | 1.8983 | -0.003872 |
 | 5 | 899,298 | 4.5303 | 0.1489 | +0.000712 | 350,242 | 5.2318 | 1.1986 | +0.011242 |
-| 10 | 870,460 | 4.5491 | 0.0412 | −0.000407 | 322,195 | 5.2488 | 1.1693 | −0.003830 |
+| 6 | 893,521 | 4.5456 | 0.1159 | +0.001088 | 344,546 | 4.8980 | 1.4914 | -0.003388 |
+| 8 | 881,971 | 4.5527 | 0.0691 | +0.000256 | 333,265 | 5.1290 | 1.2728 | -0.003486 |
+| 10 | 870,460 | 4.5491 | 0.0412 | -0.000407 | 322,195 | 5.2488 | 1.1693 | -0.003830 |
 
-For example, at character lag 1, the joint probability $P(\text{" "}, \text{"e"})$ is `0.002059` and the conditional probability $P(\text{"e"} \mid \text{" "})$ is `0.013408`. That is much lower than the overall frequency of `"e"` (`8.54%`), which produces the negative covariance `−0.011130` because English words rarely start with `"e"` compared to how often `"e"` appears inside or at the end of words. At word lag 1, `" "` and `"\n"` are never adjacent because `\s+` merges consecutive whitespace into one token, so $P(\text{" "}, \text{"\n"}) = 0$ and the covariance is negative (`−0.021588`).
+Notice that at every lag, $H(Y \mid X) + I(X; Y)$ equals the lag-$k$ right-marginal entropy $H(Y_{\text{lag } k})$ (saved as `right_entropy_bits` in `results/section1/lag_stats.csv` and `summary.json`) rather than the full-corpus marginal $H(X)$. For example, at character lag 10, $4.5491 + 0.0412 = 4.5903$ bits, which sits 0.1841 bits below full-corpus $H(X) = 4.7744$ bits because taking $Y = x_{i+k}$ drops the first $k$ tokens of every passage (mostly uppercase speaker names like `FIRST CITIZEN:`) along with passages shorter than $k + 1$.
+
+At character lag 1, the joint probability $P(\text{" "}, \text{"e"})$ is 0.002059 and the conditional probability $P(\text{"e"} \mid \text{" "})$ is 0.013408. That is far below the overall training share of `"e"` (8.54%), giving a negative covariance of -0.011130 because English words rarely start with `"e"` compared to how often `"e"` appears inside or at the end of words. At word lag 1, `" "` and `"\n"` are never adjacent because `\s+` merges consecutive whitespace into a single token, so $P(\text{" "}, \text{"\n"}) = 0$ and the covariance is -0.021588.
 
 ![Mutual information and conditional entropy across lags](results/section1/lag_mi.png)
 
-- **Hypothesis:** Nearby tokens should share much more information than distant tokens, so mutual information $I(X; Y)$ should drop as lag $k$ increases and conditional entropy $H(Y \mid X)$ should approach the marginal entropy $H(Y)$.
-- **Theoretical expectation:** In a short-memory text process, dependence fades with distance: $I(X_t; X_{t+k}) \to 0$ and $H(X_{t+k} \mid X_t) \to H(X)$ as $k$ grows.
-- **Empirical result:** Character MI follows this decay smoothly, dropping from `1.2266` bits at lag 1 to `0.0412` bits at lag 10. Word MI does not decay monotonically: it peaks at lag 2 (`2.7791` bits) and bumps up again at lag 4 (`1.8983` bits), and even at lag 10 remains at `1.1693` bits.
-- **Why they differ:** Two effects drive the word-level pattern. First, because our lossless word tokenizer emits whitespace as its own token, text alternates `word -> " " -> word -> " " -> word`, so lag 2 pairs real words with real words while lag 1 pairs words with spaces or punctuation. Second, the word vocabulary has 12,894 types over ~350k pairs; empirical MI has a well-known upward finite-sample bias when the joint table is huge and sparse, which keeps lag-10 word MI well above zero.
-- **NLP takeaway:** How you tokenize changes which statistical dependencies appear at each step. With whitespace kept as separate tokens, a word bigram (`order=2`) often only sees a space right before a word, so a trigram (`order=3`) is needed to condition one word directly on the previous word. High vocabulary sparsity also explains why raw MLE word models will suffer heavily from zero probabilities in Section 2.
-
----
+- **Hypothesis:** Nearby tokens should share much more information than distant tokens, so mutual information $I(X; Y)$ should drop as lag $k$ increases and conditional entropy $H(Y \mid X)$ should approach the right-marginal entropy $H(Y_{\text{lag } k})$.
+- **Theoretical expectation:** In a short-memory text process, dependence fades with distance: $I(X_t; X_{t+k}) \to 0$ and $H(X_{t+k} \mid X_t) \to H(X_{t+k})$ as $k$ grows.
+- **Empirical result:** Character MI decays smoothly from 1.2266 bits at lag 1 to 0.0412 bits at lag 10, while character $H(Y \mid X)$ rises toward $H(Y_{\text{lag } k})$ (even dipping slightly from 4.5527 at lag 8 to 4.5491 at lag 10 as $H(Y_{\text{lag } k})$ drops). Word MI oscillates instead of decaying monotonically: it peaks at even lags 2 (2.7791 bits), 4 (1.8983 bits), and 6 (1.4914 bits), drops at odd lags, and still sits at 1.1693 bits at lag 10.
+- **Why they differ:** Two effects drive the word-level curve. First, because the lossless word tokenizer emits whitespace as its own token, text alternates `word -> " " -> word -> " " -> word`, so even lags pair real words with real words while odd lags mostly pair words with spaces or punctuation. Second, the word vocabulary has 12,894 types over ~322k–373k pairs; plug-in empirical MI has a well-known upward finite-sample bias when the joint contingency table is large and sparse, which keeps word lag-10 MI well above zero.
+- **NLP takeaway:** Tokenization choices directly shape which dependencies a local model can see. With whitespace kept as separate tokens, a word bigram (`order=2`) often only conditions on a preceding space, so at least a trigram (`order=3`) is needed to condition one word directly on the previous word. High word-pair sparsity also foreshadows why raw MLE word models hit severe zero-probability rates in Section 2.
 
 ### Zipf's Law
 
-Ranking the 12,876 letter-based word types in the training split by frequency and fitting an ordinary least-squares line to $\log_{10}(\text{frequency})$ vs. $\log_{10}(\text{rank})$ over ranks 10–1,000 gives a slope of **−1.0380** with **$R^2 = 0.9945$**.
+Ranking the 12,876 letter-based word types in the training split by frequency and fitting an ordinary least-squares line to $\log_{10}(\text{frequency})$ vs. $\log_{10}(\text{rank})$ over ranks 10–1,000 gives a slope of -1.0380 with $R^2 = 0.9945$.
 
 ![Zipf's law log-log rank-frequency plot](results/section1/zipf.png)
 
 - **Hypothesis:** Word frequencies in Shakespeare's plays should follow an inverse power law with rank.
-- **Theoretical expectation:** Zipf's law predicts $f(r) \propto r^{-s}$ with $s \approx 1$, which appears as a straight line with slope around `−1` on a log–log plot.
-- **Empirical result:** Across ranks 10–1,000 the relationship is nearly linear with slope `−1.0380` and $R^2 = 0.9945$. The very top ranks bend slightly below the extrapolated line, and the tail forms flat steps at counts 1, 2, and 3.
-- **Why they differ:** Zipf's law only approximates real word frequencies. In a finite corpus of ~379k tokens, discrete low counts create plateaus in the tail, and a handful of function words and character names behave differently from a pure power law at the head.
-- **NLP takeaway:** The heavy tail means thousands of words appear only once or twice in training, while many valid English words never appear at all. Any language model needs a way to handle rare and unseen tokens, using smoothing, Dirichlet priors, vocabulary caps, or character/subword modeling.
-
----
+- **Theoretical expectation:** Zipf's law predicts $f(r) \propto r^{-s}$ with $s \approx 1$, which appears as a straight line with slope near -1 on a log–log plot.
+- **Empirical result:** Across ranks 10–1,000 the overall trend is close to linear with slope -1.0380 and $R^2 = 0.9945$. However, observed frequencies bend visibly below the fitted line both at ranks 1–9 and inside the start of the fit window across ranks 10–25, while the tail forms flat steps at counts 1, 2, and 3.
+- **Why they differ:** Unweighted linear-rank OLS on integer ranks 10–1,000 puts 901 points in ranks 100–1,000 and only 90 points in ranks 10–99, so the fit is anchored ~10× more heavily to the middle-to-lower ranks than to ranks 10–25. On top of that, a finite ~379k-token corpus has discrete low-count plateaus in the tail, and the most frequent function words and speaker names deviate from a pure power law at the head.
+- **NLP takeaway:** The heavy tail means thousands of words occur only once or twice in training, while many valid English words never appear in training at all. Any practical language model needs smoothing, Dirichlet priors, vocabulary caps, or character/subword representations to handle rare and unseen tokens.
 
 ### Reproducing Section 1
 
-Run the script and tests from `my-language-model/`:
+Run the tests and experiment script from `my-language-model/`:
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v

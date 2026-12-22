@@ -49,7 +49,7 @@ def kl_divergence(p, q):
         if q_val == 0:
             return float("inf")
         total += p_val * math.log2(p_val / q_val)
-    return max(0.0, total)
+    return total
 
 
 def count_lag_pairs(passages, lag):
@@ -132,5 +132,5 @@ def indicator_covariance(pair_counts, token_x, token_y):
 
 def lexical_ranks(counts):
     """Rank letter-based word tokens by descending count, then alphabetical order."""
-    words = [(token, count) for token, count in counts.items() if token[0].isalpha()]
+    words = [(token, count) for token, count in counts.items() if token and token[0].isalpha()]
     return sorted(words, key=lambda item: (-item[1], item[0]))

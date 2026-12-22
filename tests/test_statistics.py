@@ -46,6 +46,15 @@ class StatisticsTests(unittest.TestCase):
         # Positive P mass where Q is 0 gives infinite KL.
         self.assertEqual(kl_divergence(p, {"A": 1.0, "B": 0.0}), float("inf"))
 
+        # Zero-probability terms contribute 0 to both entropy and KL.
+        self.assertEqual(entropy([1.0, 0.0]), 0.0)
+        self.assertEqual(kl_divergence({"A": 1.0, "B": 0.0}, {"A": 1.0, "B": 0.0}), 0.0)
+        self.assertAlmostEqual(
+            kl_divergence({"A": 1.0, "B": 0.0}, {"A": 0.5, "B": 0.5}),
+            1.0,
+            places=12,
+        )
+
     def test_lag_pairs_mi_and_covariance_by_hand(self):
         # Lag-1 pairs from "ABA" and "ABBA": (A,B), (B,A), (A,B), (B,B), (B,A) -> 5 pairs total.
         # Left counts: A=2, B=3. Right counts: A=2, B=3.
@@ -67,7 +76,15 @@ class StatisticsTests(unittest.TestCase):
         mi = mutual_information(pairs)
         self.assertAlmostEqual(mi, h_y - h_y_given_x, places=12)
 
+    def test_lag_identity_uses_right_marginal(self):
+        # Lag-1 pairs from "ABB": (A,B), (B,B) -> left is {A:1, B:1} (H=1), right is {B:2} (H=0).
+        pairs = count_lag_pairs(["ABB"], lag=1)
+        self.assertAlmostEqual(conditional_entropy(pairs), 0.0, places=12)
+        self.assertAlmostEqual(mutual_information(pairs), 0.0, places=12)
+
     def test_lexical_ranks_only_keeps_words(self):
         tokens = tokenize_words("Go! go go. 123")
-        ranked = lexical_ranks(count_tokens([tokens]))
+        counts = count_tokens([tokens])
+        counts[""] = 5
+        ranked = lexical_ranks(counts)
         self.assertEqual(ranked, [("go", 2), ("Go", 1)])

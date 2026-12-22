@@ -3,7 +3,8 @@
 from pathlib import Path
 import numpy as np
 
-from common import SHAKESPEARE_PATH, load_shakespeare, plt, save_csv, save_fig, save_json
+from common import SHAKESPEARE_PATH, load_shakespeare, save_csv, save_fig, save_json
+import matplotlib.pyplot as plt
 from probabilistic_lm.statistics import (
     conditional_entropy,
     conditional_probability,
@@ -12,6 +13,7 @@ from probabilistic_lm.statistics import (
     entropy,
     indicator_covariance,
     joint_probability,
+    lag_marginals,
     lexical_ranks,
     mutual_information,
     sequence_length_stats,
@@ -19,7 +21,7 @@ from probabilistic_lm.statistics import (
 )
 
 OUT_DIR = Path("results/section1")
-LAGS = [1, 2, 3, 4, 5, 10]
+LAGS = [1, 2, 3, 4, 5, 6, 8, 10]
 ZIPF_MIN_RANK = 10
 ZIPF_MAX_RANK = 1000
 
@@ -36,10 +38,13 @@ def analyze_tokenizer(name, tok_data):
     lag_rows = []
     for lag in LAGS:
         pairs = count_lag_pairs(tokenized, lag)
+        _, right_counts = lag_marginals(pairs)
+        right_probs = token_probabilities(right_counts)
         lag_rows.append({
             "tokenizer": name,
             "lag": lag,
             "num_pairs": sum(pairs.values()),
+            "right_entropy_bits": entropy(right_probs.values()),
             "cond_entropy_bits": conditional_entropy(pairs),
             "mi_bits": mutual_information(pairs),
             "joint_xy": joint_probability(pairs, tok_x, tok_y),
@@ -55,6 +60,7 @@ def analyze_tokenizer(name, tok_data):
         "entropy_bits": entropy(probs.values()),
         "top_two_tokens": [tok_x, tok_y],
         "top_two_counts": [counts[tok_x], counts[tok_y]],
+        "top_two_shares": [probs[tok_x], probs[tok_y]],
         "lags": lag_rows,
     }
     return summary, counts, [len(p) for p in tokenized]
@@ -67,7 +73,8 @@ def fit_and_plot_zipf(word_counts):
     freqs = np.array([c for _, c in ranked], dtype=float)
 
     mask = (ranks >= ZIPF_MIN_RANK) & (ranks <= ZIPF_MAX_RANK)
-    log_r, log_f = np.log10(ranks[mask]), np.log10(freqs[mask])
+    log_r = np.log10(ranks[mask])
+    log_f = np.log10(freqs[mask])
     slope, intercept = np.polyfit(log_r, log_f, 1)
     fitted = slope * log_r + intercept
     r_squared = 1.0 - np.sum((log_f - fitted) ** 2) / np.sum((log_f - log_f.mean()) ** 2)
@@ -119,11 +126,14 @@ def main():
         for name, part in data["splits"].items()
     }
 
-    summaries, lengths_by_tok, all_lag_rows = {}, {}, []
+    summaries = {}
+    lengths_by_tok = {}
+    all_lag_rows = []
     word_counts = None
     for name in ("character", "word"):
         info, counts, lengths = analyze_tokenizer(name, data[name])
-        summaries[name], lengths_by_tok[name] = info, lengths
+        summaries[name] = info
+        lengths_by_tok[name] = lengths
         all_lag_rows.extend(info["lags"])
         if name == "word":
             word_counts = counts

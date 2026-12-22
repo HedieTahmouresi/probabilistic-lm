@@ -12,6 +12,12 @@ class DataSplitTests(unittest.TestCase):
         self.assertEqual(passages, ["First line.\n\n", "Second passage.\n\n\n", "Third passage.\n"])
         self.assertEqual("".join(passages), text)
 
+    def test_split_passages_handles_leading_blank_lines(self):
+        text = "\n\nFirst passage.\n\nSecond passage.\n"
+        passages = split_passages(text)
+        self.assertEqual(passages, ["\n\nFirst passage.\n\n", "Second passage.\n"])
+        self.assertEqual("".join(passages), text)
+
     def test_train_val_test_split_is_sequential_and_complete(self):
         passages = [f"p{i}\n\n" for i in range(10)]
         splits = split_train_val_test(passages, train_ratio=0.8, val_ratio=0.1)
@@ -23,7 +29,7 @@ class DataSplitTests(unittest.TestCase):
     def test_load_gutenberg_strips_header_and_footer(self):
         sample = (
             "Header junk\n"
-            "*** START OF THE PROJECT GUTENBERG EBOOK 1342 ***\n"
+            "*** START OF THE PROJECT GUTENBERG EBOOK 1342 ***\n\n\n"
             "Chapter 1\n\nIt is a truth universally acknowledged.\n"
             "*** END OF THE PROJECT GUTENBERG EBOOK 1342 ***\n"
             "Footer license\n"
