@@ -4,6 +4,7 @@ import math
 import unittest
 
 import numpy as np
+from scipy.spatial.distance import jensenshannon
 
 from probabilistic_lm.context_shift import (
     compare_tf_vs_ar,
@@ -179,14 +180,45 @@ class EvaluationTests(unittest.TestCase):
         eval_sm = evaluate_passages(sm, enc, include_eos=True)
         self.assertAlmostEqual(eval_sm["token_level"]["nll"], sm.evaluate_nll(xs, ys), places=12)
 
+    def test_zero_prob_mle_and_empty_input_guards(self):
+        vocab = Vocabulary.from_passages([tokenize_chars("ab")])
+        train_enc = [vocab.encode(tokenize_chars("ab"))]
+        eval_enc = [vocab.encode(tokenize_chars("aa"))]
+
+        mle = NGramModel(order=2, vocab_size=len(vocab), estimator="mle").fit(train_enc)
+        res = evaluate_passages(mle, eval_enc, top_k=2, include_eos=True)
+
+        # P(a|BOS)=1, then P(a|a)=0 and P(EOS|a)=0 -> inf loss, finite accuracy and Brier.
+        self.assertTrue(math.isinf(res["token_level"]["nll"]))
+        self.assertTrue(math.isinf(res["token_level"]["cross_entropy"]))
+        self.assertTrue(math.isinf(res["token_level"]["perplexity"]))
+        self.assertAlmostEqual(res["token_level"]["top1_acc"], 1 / 3, places=12)
+        self.assertAlmostEqual(res["token_level"]["topk_acc"], 0.5, places=12)
+        self.assertAlmostEqual(res["token_level"]["brier"], 4 / 3, places=12)
+
+        with self.assertRaises(ValueError):
+            evaluate_passages(mle, [])
+        with self.assertRaises(ValueError):
+            evaluate_passages(mle, [[]])
+        with self.assertRaises(ValueError):
+            bits_per_byte(1.0, [""])
+
     def test_tf_vs_ar_step0_equality_and_unigram_invariance(self):
-        # Distance metrics by hand.
+        # Distance metrics by hand and cross-checked against SciPy (note jensenshannon returns sqrt(JSD)).
         p = {"a": 1, "b": 1}
         q = {"a": 1, "c": 1}
         self.assertAlmostEqual(total_variation(p, p), 0.0, places=12)
         self.assertAlmostEqual(total_variation(p, q), 0.5, places=12)
         self.assertAlmostEqual(jensen_shannon(p, p), 0.0, places=12)
+        self.assertAlmostEqual(jensen_shannon(p, q), 0.5, places=12)
         self.assertAlmostEqual(jensen_shannon({"a": 1}, {"b": 1}), 1.0, places=12)
+
+        scipy_jsd = float(jensenshannon([0.5, 0.5, 0.0], [0.5, 0.0, 0.5], base=2) ** 2)
+        self.assertAlmostEqual(jensen_shannon(p, q), scipy_jsd, places=12)
+        p2 = {"a": 3, "b": 1}
+        q2 = {"a": 1, "b": 1, "c": 2}
+        scipy_jsd2 = float(jensenshannon([0.75, 0.25, 0.0], [0.25, 0.25, 0.5], base=2) ** 2)
+        self.assertAlmostEqual(jensen_shannon(p2, q2), scipy_jsd2, places=12)
 
         raw = ["ababa", "babaa", "abbba"]
         vocab = Vocabulary.from_passages([tokenize_chars(p) for p in raw])

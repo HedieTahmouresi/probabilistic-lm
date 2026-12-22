@@ -66,4 +66,10 @@ Section 4 (six decoding strategies, brute-force optimality counterexample, proba
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec04_decoding.py
 ```
 
-Outputs are saved under `results/section1/` through `results/section4/`.
+Section 5 (NLL, cross-entropy, perplexity, lossless BPB guard, Top-1/Top-5, multi-class Brier score, doc vs. token averages, and Teacher Forcing vs. Autoregressive context shift):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec05_evaluation.py
+```
+
+Outputs are saved under `results/section1/` through `results/section5/`.

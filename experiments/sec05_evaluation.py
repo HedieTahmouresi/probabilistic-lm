@@ -24,9 +24,26 @@ WORD_PROMPT_LEN = 10
 WORD_HORIZON = 20
 TOP_P = 0.9
 
+MODE_STYLES = {
+    "tf": ("TF", "black", "-"),
+    "greedy": ("AR Greedy", "tab:red", "--"),
+    "top_p": ("AR Top-p", "tab:blue", "-."),
+    "random": ("AR Random", "tab:orange", ":"),
+}
 
-def fmt_opt(val, digits=6):
-    return round(val, digits) if val is not None else "N/A"
+MODEL_LABELS = {
+    "char_unigram_bayes": "Char unigram",
+    "char_bigram_bayes": "Char bigram",
+    "char_trigram_bayes": "Char trigram",
+    "char_softmax_bigram": "Char softmax bigram",
+    "word_unigram_bayes": "Word unigram",
+    "word_bigram_bayes": "Word bigram",
+    "word_trigram_bayes": "Word trigram",
+}
+
+
+def round_opt(val, digits=6):
+    return round(val, digits) if val is not None else None
 
 
 def fit_models(data):
@@ -45,7 +62,7 @@ def fit_models(data):
     char_sm = SoftmaxBigramModel(len(cv))
     char_sm.fit_gd(bigram_count_matrix(tx, ty, len(cv)), lr=CHAR_GD_LR, num_steps=CHAR_GD_STEPS)
     char_models["char_softmax_bigram"] = char_sm
-    char_seen = set(int(c) for c in tx)
+    char_seen = {(int(c),) for c in tx}
 
     word_models = {
         "word_unigram_bayes": NGramModel(1, len(wv), "bayesian", WORD_ALPHA).fit(w_tr),
@@ -55,21 +72,31 @@ def fit_models(data):
     return char_models, word_models, char_seen
 
 
-def format_full_row(name, tok_name, res):
+def build_full_row(name, tok_name, res):
+    """Pack token-level, document-level, UNK, and length-correlation metrics into one row."""
     tl = res["token_level"]
     dl = res["doc_level"]
+    lengths = [d["num_tokens"] for d in res["per_doc"]]
+    doc_nlls = [d["nll"] for d in res["per_doc"]]
+    len_nll_corr = float(np.corrcoef(lengths, doc_nlls)[0, 1])
+    non_eos_tokens = res["num_tokens"] - res["num_docs"]
+
     return {
         "model": name,
         "tokenizer": tok_name,
         "num_docs": res["num_docs"],
         "num_tokens": res["num_tokens"],
+        "non_eos_tokens": non_eos_tokens,
         "total_bytes": res["total_bytes"],
         "unk_tokens": res["unk_tokens"],
+        "unk_docs": res["unk_docs"],
+        "unk_token_rate": round(res["unk_tokens"] / non_eos_tokens, 6),
         "bpb_valid": res["bpb_valid"],
+        "len_nll_corr": round(len_nll_corr, 6),
         "tok_nll": round(tl["nll"], 6),
         "tok_ce_bits": round(tl["cross_entropy"], 6),
         "tok_ppl": round(tl["perplexity"], 4),
-        "tok_bpb": fmt_opt(tl["bpb"]),
+        "tok_bpb": round_opt(tl["bpb"]),
         "tok_top1": round(tl["top1_acc"], 6),
         "tok_top5": round(tl["topk_acc"], 6),
         "tok_brier": round(tl["brier"], 6),
@@ -78,7 +105,7 @@ def format_full_row(name, tok_name, res):
         "doc_ppl_geom": round(dl["perplexity"], 4),
         "doc_ppl_arith": round(dl["perplexity_arith_mean"], 4),
         "doc_ppl_median": round(dl["perplexity_median"], 4),
-        "doc_bpb": fmt_opt(dl["bpb"]),
+        "doc_bpb": round_opt(dl["bpb"]),
         "doc_top1": round(dl["top1_acc"], 6),
         "doc_top5": round(dl["topk_acc"], 6),
         "doc_brier": round(dl["brier"], 6),
@@ -98,7 +125,7 @@ def run_full_validation(data, char_models, word_models):
         for name, model in models.items():
             res = evaluate_passages(model, enc, raw_passages=val_raw, vocab=vocab, top_k=TOP_K, include_eos=True)
             full_results[name] = res
-            full_rows.append(format_full_row(name, tok_name, res))
+            full_rows.append(build_full_row(name, tok_name, res))
 
     bpb_guard_error = None
     try:
@@ -219,7 +246,7 @@ def run_tf_vs_ar_study(data, char_models, word_models, char_seen):
 
 
 def plot_doc_vs_token(full_rows, full_results):
-    labels = [r["model"].replace("_bayes", "").replace("_", "\n") for r in full_rows]
+    labels = [MODEL_LABELS[r["model"]].replace(" ", "\n") for r in full_rows]
     x = np.arange(len(labels))
     width = 0.36
 
@@ -259,9 +286,9 @@ def plot_doc_vs_token(full_rows, full_results):
 
     # Bottom-right: Per-doc NLL vs length
     ax = axes[1, 1]
-    for m_name, lbl in [("char_trigram_bayes", "Char trigram"), ("word_bigram_bayes", "Word bigram")]:
+    for m_name in ("char_trigram_bayes", "word_bigram_bayes"):
         docs = full_results[m_name]["per_doc"]
-        ax.scatter([d["num_tokens"] for d in docs], [d["nll"] for d in docs], s=12, alpha=0.4, label=lbl)
+        ax.scatter([d["num_tokens"] for d in docs], [d["nll"] for d in docs], s=12, alpha=0.4, label=MODEL_LABELS[m_name])
     ax.set_xscale("log")
     ax.set_xlabel("Passage length (tokens, log scale)")
     ax.set_ylabel("Document NLL (nats)")
@@ -271,38 +298,37 @@ def plot_doc_vs_token(full_rows, full_results):
 
 
 def plot_bpb_comparison(full_rows, subset_rows, n_sub, n_tot):
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.4))
-    char_full = [r for r in full_rows if r["tokenizer"] == "char"]
-    ax1.bar([r["model"].replace("char_", "").replace("_bayes", "") for r in char_full], [r["tok_bpb"] for r in char_full])
-    ax1.set_ylabel("Bits per Byte (BPB)")
-    ax1.set_title(f"Full val ({n_tot} docs): lossless char only")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5), sharey=True)
 
-    colors = ["tab:blue" if r["tokenizer"] == "char" else "tab:orange" for r in subset_rows]
-    sub_labels = [r["model"].replace("_bayes", "").replace("_", "\n") for r in subset_rows]
-    ax2.bar(sub_labels, [r["tok_bpb"] for r in subset_rows], color=colors)
-    ax2.set_ylabel("Bits per Byte (BPB)")
+    char_full = [r for r in full_rows if r["tokenizer"] == "char"]
+    char_labels = [MODEL_LABELS[r["model"]].replace("Char ", "").replace(" ", "\n").capitalize() for r in char_full]
+    ax1.bar(char_labels, [r["tok_bpb"] for r in char_full], color="tab:blue")
+    ax1.set_ylabel("Bits per Byte (BPB)")
+    ax1.set_title(f"Full validation ({n_tot} docs): lossless char only")
+
+    char_idx = [i for i, r in enumerate(subset_rows) if r["tokenizer"] == "char"]
+    word_idx = [i for i, r in enumerate(subset_rows) if r["tokenizer"] == "word"]
+    sub_labels = [MODEL_LABELS[r["model"]].replace(" ", "\n") for r in subset_rows]
+    ax2.bar(char_idx, [subset_rows[i]["tok_bpb"] for i in char_idx], color="tab:blue", label="Character")
+    ax2.bar(word_idx, [subset_rows[i]["tok_bpb"] for i in word_idx], color="tab:orange", label="Word")
+    ax2.set_xticks(range(len(subset_rows)))
+    ax2.set_xticklabels(sub_labels, fontsize=7.5)
     ax2.set_title(f"Zero-<UNK> subset ({n_sub}/{n_tot} docs): char vs. word")
-    ax2.tick_params(axis="x", labelsize=7.5)
+    ax2.legend(fontsize=8)
     save_fig(fig, OUT_DIR / "bpb_comparison.png")
 
 
 def plot_tf_vs_ar_horizon(tf_ar):
     model_names = list(tf_ar.keys())
-    styles = {
-        "tf": ("TF", "black", "-"),
-        "greedy": ("AR Greedy", "tab:red", "--"),
-        "top_p": ("AR Top-p", "tab:blue", "-."),
-        "random": ("AR Random", "tab:orange", ":"),
-    }
     fig, axes = plt.subplots(2, len(model_names), figsize=(3.8 * len(model_names), 6.5), sharex="col")
     for col, name in enumerate(model_names):
         res = tf_ar[name]
         steps = np.arange(1, res["horizon"] + 1)
-        for mode, (lbl, color, ls) in styles.items():
+        for mode, (lbl, color, ls) in MODE_STYLES.items():
             ps = res["modes"][mode]["per_step"]
             axes[0, col].plot(steps, ps["true_nll"], label=lbl, color=color, ls=ls)
             axes[1, col].plot(steps, ps["true_top1"], label=lbl, color=color, ls=ls)
-        axes[0, col].set_title(f"{name}\n(n={res['num_passages']}, m={res['prompt_len']})", fontsize=9)
+        axes[0, col].set_title(f"{MODEL_LABELS[name]}\n(n={res['num_passages']}, m={res['prompt_len']})", fontsize=9)
         axes[1, col].set_xlabel("Horizon step t")
     axes[0, 0].set_ylabel("True-token NLL (nats)")
     axes[1, 0].set_ylabel("True-token Top-1 acc")
@@ -315,18 +341,35 @@ def plot_context_shift(tf_ar):
     ar_modes = ["greedy", "top_p", "random"]
     x = np.arange(len(model_names))
     width = 0.25
-    labels = [m.replace("_bayes", "").replace("_", "\n") for m in model_names]
+    labels = [MODEL_LABELS[m].replace(" ", "\n") for m in model_names]
 
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4.3))
+    fig, axes = plt.subplots(1, 3, figsize=(13.2, 4.4))
     panels = [
         ("overall_unseen_rate", "overall_unseen_rate", "Unseen-context rate", "Shift into Unseen Contexts"),
         ("jsd_bits_vs_tf", None, "JSD vs. TF contexts (bits)", "Context Distribution Shift"),
         ("overall_self_nll", "overall_true_nll", "Mean NLL (nats)", "AR Self-NLL vs. TF True NLL"),
     ]
-    for ax, (key, tf_key, ylabel, title) in zip(axes, panels):
+    for panel_idx, (ax, (key, tf_key, ylabel, title)) in enumerate(zip(axes, panels)):
         for i, mode in enumerate(ar_modes):
+            lbl, color, _ = MODE_STYLES[mode]
             vals = [tf_ar[m]["modes"][mode][key] for m in model_names]
-            ax.bar(x + (i - 1) * width, vals, width, label=mode)
+            bars = ax.bar(x + (i - 1) * width, vals, width, label=lbl, color=color)
+            if panel_idx == 0:
+                for m_idx, (bar, val) in enumerate(zip(bars, vals)):
+                    if 0.0005 <= val < 0.05:
+                        tf_val = tf_ar[model_names[m_idx]]["modes"]["tf"][tf_key]
+                        y_pos = val + 0.015
+                        if i == 1 and abs(y_pos - tf_val) < 0.03:
+                            y_pos = tf_val + 0.035
+                        ax.text(
+                            bar.get_x() + bar.get_width() / 2,
+                            y_pos,
+                            f"{val * 100:.1f}%",
+                            ha="center",
+                            va="bottom",
+                            fontsize=6.5,
+                            color=color,
+                        )
         if tf_key is not None:
             tf_vals = [tf_ar[m]["modes"]["tf"][tf_key] for m in model_names]
             ax.plot(x, tf_vals, "kD", ms=5, label="TF")
@@ -336,6 +379,33 @@ def plot_context_shift(tf_ar):
         ax.set_xticklabels(labels, fontsize=8)
         ax.legend(fontsize=8)
     save_fig(fig, OUT_DIR / "context_shift.png")
+
+
+def print_summary(full_rows, subset_rows, tf_summary_rows):
+    """Print compact summary tables so live defense tweaks can be checked directly in stdout."""
+    print("\nFull validation (722 passages):")
+    print(f"{'Model':<22} {'TokNLL':>7} {'DocNLL':>7} {'TokPPL':>7} {'BPB':>7} {'Top1':>6} {'Top5':>6} {'Brier':>7} {'r(len)':>7}")
+    for r in full_rows:
+        bpb_str = f"{r['tok_bpb']:.4f}" if r["tok_bpb"] is not None else "N/A"
+        print(
+            f"{MODEL_LABELS[r['model']]:<22} {r['tok_nll']:7.4f} {r['doc_nll']:7.4f} "
+            f"{r['tok_ppl']:7.2f} {bpb_str:>7} {r['tok_top1']:6.3f} {r['tok_top5']:6.3f} "
+            f"{r['tok_brier']:7.4f} {r['len_nll_corr']:+7.3f}"
+        )
+
+    print("\nZero-<UNK> subset (181 passages):")
+    print(f"{'Model':<22} {'TokPPL':>7} {'TokBPB':>7} {'DocBPB':>7}")
+    for r in subset_rows:
+        print(f"{MODEL_LABELS[r['model']]:<22} {r['tok_ppl']:7.2f} {r['tok_bpb']:7.4f} {r['doc_bpb']:7.4f}")
+
+    print("\nTeacher Forcing vs. Autoregressive rollout:")
+    print(f"{'Model':<20} {'Mode':<8} {'TrueNLL':>8} {'SelfNLL':>8} {'Top1':>6} {'Top5':>6} {'Unseen':>7} {'JSD':>6}")
+    for r in tf_summary_rows:
+        print(
+            f"{MODEL_LABELS[r['model']]:<20} {r['mode']:<8} {r['overall_true_nll']:8.3f} "
+            f"{r['overall_self_nll']:8.3f} {r['overall_true_top1']:6.3f} {r['overall_true_top5']:6.3f} "
+            f"{r['overall_unseen_rate']:7.3f} {r['jsd_bits_vs_tf']:6.3f}"
+        )
 
 
 def main():
@@ -383,7 +453,8 @@ def main():
         "tf_vs_ar": tf_summary_rows,
         "runtime_seconds": round(time.time() - t0, 2),
     })
-    print(f"Section 5 finished in {time.time() - t0:.2f}s | BPB guard: {bpb_guard_error}")
+    print_summary(full_rows, subset_rows, tf_summary_rows)
+    print(f"\nSection 5 finished in {time.time() - t0:.2f}s | BPB guard: {bpb_guard_error}")
 
 
 if __name__ == "__main__":

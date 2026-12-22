@@ -83,6 +83,8 @@ def bits_per_byte(total_bits, raw_passages, encoded_passages=None, vocab=None):
     if encoded_passages is not None and not is_lossless(encoded_passages, raw_passages, vocab):
         raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
     total_bytes = sum(len(text.encode("utf-8")) for text in raw_passages)
+    if total_bytes == 0:
+        raise ValueError("raw_passages must be non-empty")
     return total_bits / total_bytes
 
 
@@ -105,7 +107,14 @@ def _score_passage(prob_fn, passage, ctx_len, top_k, include_eos):
         topk_hits += top_k_accuracy_step(probs, target, top_k)
         brier_sum += brier_score_step(probs, target)
 
-    return len(seq) - ctx_len, nll_sum, bits_sum, top1_hits, topk_hits, brier_sum
+    return {
+        "num_tokens": len(seq) - ctx_len,
+        "nll_sum": nll_sum,
+        "bits_sum": bits_sum,
+        "top1_hits": top1_hits,
+        "topk_hits": topk_hits,
+        "brier_sum": brier_sum,
+    }
 
 
 def _doc_averages(per_doc, bpb_valid):
@@ -143,31 +152,33 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
     for idx, passage in enumerate(encoded_passages):
         if not passage:
             continue
-        n_steps, nll_s, bits_s, top1_h, topk_h, brier_s = _score_passage(
-            prob_fn, passage, context_len, top_k, include_eos
-        )
+        totals = _score_passage(prob_fn, passage, context_len, top_k, include_eos)
+        n_steps = totals["num_tokens"]
         tot_tokens += n_steps
-        tot_nll += nll_s
-        tot_bits += bits_s
-        tot_top1 += top1_h
-        tot_topk += topk_h
-        tot_brier += brier_s
+        tot_nll += totals["nll_sum"]
+        tot_bits += totals["bits_sum"]
+        tot_top1 += totals["top1_hits"]
+        tot_topk += totals["topk_hits"]
+        tot_brier += totals["brier_sum"]
 
         raw_text = raw_passages[idx] if raw_passages is not None else None
         if raw_text is not None:
             used_raw.append(raw_text)
-        doc_nll = nll_s / n_steps
+        doc_nll = totals["nll_sum"] / n_steps
         per_doc.append({
             "num_tokens": n_steps,
             "num_bytes": len(raw_text.encode("utf-8")) if raw_text is not None else None,
             "nll": doc_nll,
-            "cross_entropy": bits_s / n_steps,
+            "cross_entropy": totals["bits_sum"] / n_steps,
             "perplexity": perplexity(doc_nll),
-            "bpb": bits_per_byte(bits_s, [raw_text]) if bpb_valid else None,
-            "top1_acc": top1_h / n_steps,
-            "topk_acc": topk_h / n_steps,
-            "brier": brier_s / n_steps,
+            "bpb": bits_per_byte(totals["bits_sum"], [raw_text]) if bpb_valid else None,
+            "top1_acc": totals["top1_hits"] / n_steps,
+            "topk_acc": totals["topk_hits"] / n_steps,
+            "brier": totals["brier_sum"] / n_steps,
         })
+
+    if tot_tokens == 0:
+        raise ValueError("encoded_passages must contain at least one non-empty passage")
 
     token_nll = tot_nll / tot_tokens
     token_level = {

@@ -61,11 +61,13 @@ def _pick_ar_token(probs, mode, top_p, rng):
 
 
 def _context_and_seen(model, history, seen_contexts):
-    """Return (active context tuple, whether it was seen in training)."""
+    """Return (full context tuple, whether that context appeared in training)."""
     if isinstance(model, NGramModel):
-        return model.get_context(history), model.is_context_seen(history)
+        ctx = model.get_context(history)
+        is_seen = model.is_context_seen(history) if seen_contexts is None else (ctx in seen_contexts)
+        return ctx, is_seen
     ctx = (history[-1] if history else BOS_ID,)
-    is_seen = seen_contexts is None or ctx[0] in seen_contexts
+    is_seen = True if seen_contexts is None else (ctx in seen_contexts)
     return ctx, is_seen
 
 
