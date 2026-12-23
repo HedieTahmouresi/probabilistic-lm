@@ -75,8 +75,8 @@ def fit_weights_em(prob_matrix, init_weights=None, max_iter=500, tol=1e-10):
         mix = P @ w
         if np.any(mix <= 0.0):
             raise ValueError("Mixture assigned zero probability to a token")
-        # w_m_new = (1 / T) * sum_t (w_m * P[t, m] / mix[t])
-        w_new = w * ((1.0 / mix) @ P) / len(P)
+        resp = (P * w) / mix[:, None]
+        w_new = np.mean(resp, axis=0)
         if float(np.max(np.abs(w_new - w))) < tol:
             w = w_new
             break
@@ -124,6 +124,40 @@ def indicator_variance_decomposition(model_probs, weights):
         "within_var": within_var,
         "between_var": between_var,
         "between_share": between_var / total_var if total_var > 0.0 else 0.0,
+    }
+
+
+def corpus_indicator_variance(models, weights, encoded_passages, token_id, include_eos=True):
+    """Average the indicator variance decomposition across all positions of a corpus."""
+    ctx_len = max(m.order for m in models) - 1
+    rows = []
+    for passage in encoded_passages:
+        if not passage:
+            continue
+        seq = [BOS_ID] * ctx_len + list(passage)
+        if include_eos:
+            seq.append(EOS_ID)
+        for i in range(ctx_len, len(seq)):
+            history = seq[i - ctx_len : i]
+            rows.append([m.prob(token_id, history) for m in models])
+    if not rows:
+        raise ValueError("encoded_passages must contain at least one non-empty passage")
+
+    P = np.asarray(rows, dtype=float)
+    w = np.asarray(weights, dtype=float)
+    mean_p = P @ w
+    total_var = mean_p * (1.0 - mean_p)
+    within_var = (P * (1.0 - P)) @ w
+    between_var = ((P - mean_p[:, None]) ** 2) @ w
+    mean_total = float(np.mean(total_var))
+    mean_between = float(np.mean(between_var))
+    return {
+        "num_tokens": len(P),
+        "mean_p": float(np.mean(mean_p)),
+        "mean_total_var": mean_total,
+        "mean_within_var": float(np.mean(within_var)),
+        "mean_between_var": mean_between,
+        "between_share": mean_between / mean_total if mean_total > 0.0 else 0.0,
     }
 
 

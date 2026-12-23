@@ -15,6 +15,7 @@ from probabilistic_lm.ensemble import (
     collect_component_probs,
     collect_top1_predictions,
     compare_step_vs_sequence,
+    corpus_indicator_variance,
     fit_weights_em,
     grid_search_weights,
     indicator_variance_decomposition,
@@ -122,6 +123,25 @@ class EnsembleTests(unittest.TestCase):
         self.assertAlmostEqual(det["between_var"], 0.24, places=12)
         self.assertAlmostEqual(det["between_share"], 1.0, places=12)
 
+        # Corpus indicator variance equals the exact mean of per-position decompositions.
+        models = self._toy_models()
+        weights = [0.2, 0.3, 0.5]
+        corpus_var = corpus_indicator_variance(models, weights, [[3, 4]], token_id=3, include_eos=True)
+        step_decs = [
+            indicator_variance_decomposition([m.prob(3, h) for m in models], weights)
+            for h in ([0, 0], [0, 3], [3, 4])
+        ]
+        self.assertEqual(corpus_var["num_tokens"], 3)
+        self.assertAlmostEqual(corpus_var["mean_p"], np.mean([d["mean"] for d in step_decs]), places=12)
+        self.assertAlmostEqual(corpus_var["mean_total_var"], np.mean([d["total_var"] for d in step_decs]), places=12)
+        self.assertAlmostEqual(corpus_var["mean_within_var"], np.mean([d["within_var"] for d in step_decs]), places=12)
+        self.assertAlmostEqual(corpus_var["mean_between_var"], np.mean([d["between_var"] for d in step_decs]), places=12)
+        self.assertAlmostEqual(
+            corpus_var["mean_within_var"] + corpus_var["mean_between_var"],
+            corpus_var["mean_total_var"],
+            places=12,
+        )
+
     def test_step_vs_sequence_selection_identity_and_multi_step_gap(self):
         models = self._toy_models()
         weights = [0.2, 0.3, 0.5]
@@ -191,16 +211,13 @@ class EnsembleTests(unittest.TestCase):
         at_star = accept_reject_metrics(cal_confs, cal_hits, tau_star, cost_error=1.0, cost_reject=0.35)
         self.assertAlmostEqual(at_star["expected_cost"], best["expected_cost"], places=12)
 
-        # Smoke-check collect_top1_predictions matches single-pass evaluate_passages(top1_seed=42).
+        # Smoke-check collect_top1_predictions returns valid confidences and binary hits.
         models = self._toy_models()
         ens = WeightedNGramEnsemble(models, [0.2, 0.3, 0.5])
         c_arr, h_arr = collect_top1_predictions(ens, [[3, 4, 3]], include_eos=True, seed=42)
         self.assertEqual(len(c_arr), 4)
         self.assertTrue(np.all((c_arr > 0.0) & (c_arr <= 1.0)))
         self.assertTrue(np.all((h_arr == 0.0) | (h_arr == 1.0)))
-        ev_single = evaluate_passages(ens, [[3, 4, 3]], include_eos=True, top1_seed=42)
-        np.testing.assert_array_equal(ev_single["top1_confidences"], c_arr)
-        np.testing.assert_array_equal(ev_single["top1_correct"], h_arr)
 
     def test_zero_probability_and_edge_cases(self):
         # Mismatched vocab_size must be rejected.
@@ -236,8 +253,8 @@ class EnsembleTests(unittest.TestCase):
         self.assertEqual(zero_var["total_var"], 0.0)
         self.assertEqual(zero_var["between_share"], 0.0)
 
-        # Last calibration bin keeps 1.0 + tiny float rounding overshoot.
-        cal_edge = calibration_metrics([1.0 + 1e-16], [1.0], num_bins=10)
+        # Last calibration bin includes the upper boundary 1.0.
+        cal_edge = calibration_metrics([1.0], [1.0], num_bins=10)
         self.assertEqual(cal_edge["bins"][-1]["count"], 1)
 
         # Zero coverage -> selective_acc is None and cost equals always-reject cost.

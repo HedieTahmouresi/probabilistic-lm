@@ -30,7 +30,7 @@ curl -fSL 'https://www.gutenberg.org/files/1342/1342-0.txt' -o data/raw/pride-an
 sha256sum -c data/SHA256SUMS
 ```
 
-When loading *Pride and Prejudice*, `load_gutenberg_text` strips the `*** START OF ... ***` header and `*** END OF ... ***` footer so only the novel text is evaluated.
+When loading *Pride and Prejudice*, `load_gutenberg_text` strips the Project Gutenberg `*** START OF ... ***` and `*** END OF ... ***` boilerplate markers so the ebook body is evaluated.
 
 ## Project Layout
 
