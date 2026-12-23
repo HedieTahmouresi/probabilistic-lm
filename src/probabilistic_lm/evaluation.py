@@ -11,7 +11,7 @@ from probabilistic_lm.tokenization import BOS_ID, EOS_ID, UNK_ID
 
 
 def make_prob_fn(model):
-    """Wrap an NGramModel, SoftmaxBigramModel, ensemble, or callable into next_probs(history)."""
+    """Wrap an NGramModel, SoftmaxBigramModel, custom model, or callable into next_probs(history)."""
     if isinstance(model, NGramModel):
         # All unseen contexts share one uniform fallback vector; bound the cache for large vocabs.
         unseen = np.zeros(model.vocab_size, dtype=float)
@@ -35,27 +35,8 @@ def make_prob_fn(model):
             return rows[ctx]
         return softmax_probs
 
-    if hasattr(model, "models") and hasattr(model, "weights"):
-        components = [
-            (float(w), make_prob_fn(m))
-            for w, m in zip(model.weights, model.models)
-            if w > 0.0
-        ]
-        ctx_len = model.order - 1
-        cache_size = 4096 if model.vocab_size <= 256 else 2048
-
-        @lru_cache(maxsize=cache_size)
-        def mix_for_context(ctx):
-            probs = np.zeros(model.vocab_size, dtype=float)
-            for w, prob_fn in components:
-                probs += w * prob_fn(ctx)
-            return probs
-
-        def ensemble_probs(history):
-            ctx = tuple(history[-ctx_len:]) if ctx_len > 0 else ()
-            return mix_for_context(ctx)
-
-        return ensemble_probs
+    if hasattr(model, "make_prob_fn"):
+        return model.make_prob_fn()
 
     if callable(model):
         return model

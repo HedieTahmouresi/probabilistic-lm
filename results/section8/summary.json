@@ -34,107 +34,10 @@
     "all_pairs_bonf_significant": true,
     "practically_important_pairs": 11,
     "passage_vifs": {
-      "Char: Ensemble - Trigram": 3.1747,
-      "Char: Trigram - Bigram": 1.8527,
-      "Word: Ensemble - Bigram": 1.5778
+      "Char: Ensemble - Trigram": 3.1749,
+      "Char: Trigram - Bigram": 1.9003,
+      "Word: Ensemble - Bigram": 1.5807
     },
-    "shuffled_m1000_vifs": {
-      "Char: Ensemble - Trigram": 2.744,
-      "Char: Trigram - Bigram": 1.8253,
-      "Word: Ensemble - Bigram": 1.6412
-    },
-    "mc_power_checks": [
-      {
-        "scenario": "char_ens_vs_tri",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.01,
-        "n_blocks": 50,
-        "theory_power": 0.1527,
-        "mc_power": 0.175
-      },
-      {
-        "scenario": "char_ens_vs_tri",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.01,
-        "n_blocks": 250,
-        "theory_power": 0.5448,
-        "mc_power": 0.535
-      },
-      {
-        "scenario": "char_ens_vs_tri",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.01,
-        "n_blocks": 723,
-        "theory_power": 0.9411,
-        "mc_power": 0.943
-      },
-      {
-        "scenario": "word_ens_vs_bi",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.05,
-        "n_blocks": 50,
-        "theory_power": 0.198,
-        "mc_power": 0.171
-      },
-      {
-        "scenario": "word_ens_vs_bi",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.05,
-        "n_blocks": 250,
-        "theory_power": 0.6971,
-        "mc_power": 0.663
-      },
-      {
-        "scenario": "word_ens_vs_bi",
-        "level": "unadj",
-        "alpha": 0.05,
-        "effect_nats": 0.05,
-        "n_blocks": 723,
-        "theory_power": 0.9878,
-        "mc_power": 0.986
-      },
-      {
-        "scenario": "char_ens_vs_tri",
-        "level": "bonf",
-        "alpha": 0.004167,
-        "effect_nats": 0.05,
-        "n_blocks": 32,
-        "theory_power": 0.8001,
-        "mc_power": 0.724
-      },
-      {
-        "scenario": "char_ens_vs_tri",
-        "level": "bonf",
-        "alpha": 0.004167,
-        "effect_nats": 0.01,
-        "n_blocks": 723,
-        "theory_power": 0.7451,
-        "mc_power": 0.749
-      },
-      {
-        "scenario": "word_ens_vs_bi",
-        "level": "bonf",
-        "alpha": 0.004167,
-        "effect_nats": 0.05,
-        "n_blocks": 250,
-        "theory_power": 0.3485,
-        "mc_power": 0.336
-      },
-      {
-        "scenario": "word_ens_vs_bi",
-        "level": "bonf",
-        "alpha": 0.004167,
-        "effect_nats": 0.05,
-        "n_blocks": 723,
-        "theory_power": 0.9108,
-        "mc_power": 0.923
-      }
-    ],
     "mcnemar_h0_reject_chi2": {
       "0.0": 0.054,
       "0.3": 0.128,
@@ -146,11 +49,10 @@
         "tokenizer": "char",
         "model_a": "ensemble",
         "model_b": "trigram",
-        "indep_chi2": 2.25,
-        "indep_p_exact": 0.125,
-        "passage_t": 4.4482,
-        "passage_t2": 19.7865,
-        "passage_p": 1.0024593764949371e-05,
+        "indep_n10": 2,
+        "indep_n01": 0,
+        "indep_chi2": 0.5,
+        "indep_p_exact": 0.5,
         "n_ratio": 114.98,
         "naive_chi2": 17.7316
       },
@@ -158,11 +60,10 @@
         "tokenizer": "char",
         "model_a": "trigram",
         "model_b": "bigram",
-        "indep_chi2": 45.0667,
-        "indep_p_exact": 4.436779289030384e-12,
-        "passage_t": 54.105,
-        "passage_t2": 2927.3564,
-        "passage_p": 3.10523954418431e-256,
+        "indep_n10": 109,
+        "indep_n01": 28,
+        "indep_chi2": 46.7153,
+        "indep_p_exact": 1.744918725829411e-12,
         "n_ratio": 114.98,
         "naive_chi2": 5521.5878
       },
@@ -170,11 +71,10 @@
         "tokenizer": "word",
         "model_a": "ensemble",
         "model_b": "bigram",
-        "indep_chi2": 7.5,
-        "indep_p_exact": 0.0052228793501854194,
-        "passage_t": 17.0373,
-        "passage_t2": 290.2702,
-        "passage_p": 5.783630427605387e-55,
+        "indep_n10": 24,
+        "indep_n01": 6,
+        "indep_chi2": 9.6333,
+        "indep_p_exact": 0.0014309063553810176,
         "n_ratio": 48.09,
         "naive_chi2": 479.522
       },
@@ -182,11 +82,10 @@
         "tokenizer": "word",
         "model_a": "ensemble",
         "model_b": "trigram",
-        "indep_chi2": 57.6421,
-        "indep_p_exact": 5.762323641301504e-16,
-        "passage_t": 31.4771,
-        "passage_t2": 990.8057,
-        "passage_p": 1.4264326796932552e-137,
+        "indep_n10": 85,
+        "indep_n01": 13,
+        "indep_chi2": 51.4388,
+        "indep_p_exact": 3.9846743192352626e-14,
         "n_ratio": 48.09,
         "naive_chi2": 839.1827
       }

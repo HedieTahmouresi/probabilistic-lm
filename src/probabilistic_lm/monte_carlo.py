@@ -26,46 +26,34 @@ def proposal_sequence_prob(proposal_fn, prompt_ids, target_ids):
     return prob
 
 
-def sample_sequences_with_weights(target_model, proposal_fn, prompt_ids, length, num_samples, rng):
-    """Draw sequences from proposal_fn and return (sequences, importance_weights)."""
+def sample_sequences_with_weights(target_model, prompt_ids, length, num_samples, rng, proposal_fn=None):
+    """Draw sequences from proposal_fn (or target_model if None) and return (sequences, weights)."""
     target_fn = make_prob_fn(target_model)
     prompt = tuple(prompt_ids)
     sequences = np.empty((num_samples, length), dtype=np.int64)
-    log_p = np.zeros(num_samples, dtype=float)
-    log_q = np.zeros(num_samples, dtype=float)
+    weights = np.ones(num_samples, dtype=float)
 
-    # Batch samples by shared prefix so N=10,000 repeated trials run in seconds.
+    # Group samples by shared prefix so N=10,000 repeated trials run in seconds.
     groups = {(): np.arange(num_samples, dtype=np.int64)}
     for step in range(length):
         next_groups = {}
         for prefix, idx in groups.items():
             history = prompt + prefix
             p_dist = target_fn(history)
-            q_dist = proposal_fn(history, step)
-            draws = rng.choice(len(q_dist), size=len(idx), p=q_dist)
+            if proposal_fn is None:
+                draws = rng.choice(len(p_dist), size=len(idx), p=p_dist)
+            else:
+                q_dist = proposal_fn(history, step)
+                draws = rng.choice(len(q_dist), size=len(idx), p=q_dist)
+                weights[idx] *= p_dist[draws] / q_dist[draws]
 
             sequences[idx, step] = draws
-            p_vals = p_dist[draws]
-            pos = p_vals > 0.0
-            log_p[idx[pos]] += np.log(p_vals[pos])
-            log_p[idx[~pos]] = -np.inf
-            log_q[idx] += np.log(q_dist[draws])
-
             if step + 1 < length:
                 for tok in np.unique(draws):
                     next_groups[prefix + (int(tok),)] = idx[draws == tok]
         groups = next_groups
 
-    weights = np.zeros(num_samples, dtype=float)
-    valid = np.isfinite(log_p)
-    weights[valid] = np.exp(log_p[valid] - log_q[valid])
     return sequences, weights
-
-
-def make_model_proposal(model):
-    """Wrap a model as a step-indexed proposal q_t = p_t (standard Monte Carlo)."""
-    prob_fn = make_prob_fn(model)
-    return lambda history, step: prob_fn(history)
 
 
 def make_tilted_proposal(model, target_ids, tilt):
@@ -102,54 +90,31 @@ def make_temp_proposal(model, temperature):
 
 
 def importance_sampling_estimate(f_vals, weights):
-    """Compute standard unbiased Importance Sampling estimate (1 / N) * sum(w_i * f_i)."""
-    f_arr = np.asarray(f_vals, dtype=float)
-    w_arr = np.asarray(weights, dtype=float)
-    return float(np.mean(w_arr * f_arr))
-
-
-def self_normalized_is_estimate(f_vals, weights):
-    """Compute self-normalized IS estimate sum(w_i * f_i) / sum(w_i)."""
-    f_arr = np.asarray(f_vals, dtype=float)
-    w_arr = np.asarray(weights, dtype=float)
-    w_sum = float(np.sum(w_arr))
-    if w_sum == 0.0:
-        raise ValueError("Importance weights sum to zero")
-    return float(np.sum(w_arr * f_arr) / w_sum)
+    """Compute unbiased Importance Sampling estimate (1 / N) * sum(w_i * f_i)."""
+    return float(np.mean(np.asarray(weights, dtype=float) * np.asarray(f_vals, dtype=float)))
 
 
 def effective_sample_size(weights):
     """Compute Kish Effective Sample Size: (sum w_i)^2 / sum(w_i^2)."""
-    w_arr = np.asarray(weights, dtype=float)
-    denom = float(np.sum(w_arr ** 2))
-    if denom == 0.0:
-        return 0.0
-    return float((np.sum(w_arr) ** 2) / denom)
+    w = np.asarray(weights, dtype=float)
+    denom = float(np.sum(w ** 2))
+    return 0.0 if denom == 0.0 else float((np.sum(w) ** 2) / denom)
 
 
 def trial_summary(estimates, true_value):
-    """Summarize repeated-trial bias, variance, RMSE, skewness, and excess kurtosis."""
+    """Summarize repeated-trial mean, bias, variance, RMSE, and skewness."""
     est = np.asarray(estimates, dtype=float)
     mean = float(np.mean(est))
-    centered = est - mean
     var = float(np.var(est, ddof=1)) if len(est) > 1 else 0.0
-    std = float(np.sqrt(var))
-    rmse = float(np.sqrt(np.mean((est - true_value) ** 2)))
     pop_std = float(np.std(est))
-    if pop_std > 0.0:
-        z = centered / pop_std
-        skew = float(np.mean(z ** 3))
-        excess_kurt = float(np.mean(z ** 4) - 3.0)
-    else:
-        skew, excess_kurt = 0.0, 0.0
+    skew = float(np.mean(((est - mean) / pop_std) ** 3)) if pop_std > 0.0 else 0.0
     return {
         "mean": mean,
         "bias": mean - float(true_value),
         "var": var,
-        "std": std,
-        "rmse": rmse,
+        "std": float(np.sqrt(var)),
+        "rmse": float(np.sqrt(np.mean((est - true_value) ** 2))),
         "skewness": skew,
-        "excess_kurtosis": excess_kurt,
     }
 
 
@@ -177,19 +142,15 @@ def weighted_gradient_estimate(model, x, y, sample_probs, batch_size, rng, use_i
     y = np.asarray(y, dtype=np.int64)
     q = np.asarray(sample_probs, dtype=float)
     n = len(x)
-
     idx = rng.choice(n, size=batch_size, replace=True, p=q)
-    xb, yb = x[idx], y[idx]
 
-    # Row-wise gradient for each sampled pair is (p - e_y), scaled by 1 / (N * q_i) if IS-weighted.
-    diff = model.predict_probs()[xb]
-    diff[np.arange(batch_size), yb] -= 1.0
+    diff = model.predict_probs()[x[idx]]
+    diff[np.arange(batch_size), y[idx]] -= 1.0
     if use_is_weights:
-        weights = 1.0 / (n * q[idx])
-        diff *= weights[:, None]
+        diff *= (1.0 / (n * q[idx]))[:, None]
 
     grad = np.zeros_like(model.W)
-    np.add.at(grad, xb, diff / batch_size)
+    np.add.at(grad, x[idx], diff / batch_size)
     return grad
 
 
@@ -215,25 +176,3 @@ def theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=None, 
     q = np.asarray(sample_probs, dtype=float)
     second_moment = float(np.sum((norms ** 2) / q) / (n ** 2))
     return (second_moment - g_exact_sq) / batch_size
-
-
-def nonuniform_gradient_moments(model, x, y, sample_probs, exact_grad, batch_size, use_is_weights=True):
-    """Compute exact theoretical (variance, bias_sq) for non-uniform mini-batch gradients."""
-    x = np.asarray(x, dtype=np.int64)
-    y = np.asarray(y, dtype=np.int64)
-    q = np.asarray(sample_probs, dtype=float)
-    norms = per_example_grad_norms(model, x, y)
-
-    if use_is_weights:
-        var = theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=q, replace=True)
-        return var, 0.0
-
-    diff = model.predict_probs()[x]
-    diff[np.arange(len(x)), y] -= 1.0
-    diff *= q[:, None]
-    expected_grad = np.zeros_like(exact_grad, dtype=float)
-    np.add.at(expected_grad, x, diff)
-
-    bias_sq = float(np.sum((expected_grad - exact_grad) ** 2))
-    single_var = float(np.sum(q * (norms ** 2)) - np.sum(expected_grad ** 2))
-    return single_var / batch_size, bias_sq
