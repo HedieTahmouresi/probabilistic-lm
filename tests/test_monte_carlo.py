@@ -2,6 +2,7 @@
 
 from itertools import combinations, product
 import unittest
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -15,7 +16,9 @@ from probabilistic_lm.monte_carlo import (
     make_temp_proposal,
     make_tilted_proposal,
     minibatch_gradient,
+    nonuniform_gradient_moments,
     per_example_grad_norms,
+    proposal_sequence_prob,
     sample_sequences_with_weights,
     self_normalized_is_estimate,
     theoretical_grad_variance,
@@ -91,7 +94,7 @@ class MonteCarloTests(unittest.TestCase):
 
         # Tilted proposal puts more mass on [2, 1], reducing variance vs. naive MC.
         tilted = make_tilted_proposal(_toy_chain_prob, target, tilt=0.4)
-        q_target = float(tilted((), 0)[2] * tilted((2,), 1)[1])
+        q_target = proposal_sequence_prob(tilted, [], target)
         self.assertAlmostEqual(q_target, (0.6 * 0.1 + 0.4) * (0.6 * 0.2 + 0.4), places=12)
 
         n_samples = 200
@@ -114,6 +117,27 @@ class MonteCarloTests(unittest.TestCase):
         q_row = temp_prop((), 0)
         self.assertAlmostEqual(float(np.sum(q_row)), 1.0, places=12)
         self.assertTrue(np.all(q_row > 0.0))
+
+    def test_zero_probability_target_and_proposal_boundaries(self):
+        # Target gives token 0 zero probability, while proposal puts 0.5 on token 0.
+        p_fn = lambda history: np.array([0.0, 0.6, 0.4])
+        q_fn = lambda history, step: np.array([0.5, 0.25, 0.25])
+        rng = np.random.default_rng(11)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            seqs, weights = sample_sequences_with_weights(p_fn, q_fn, [], length=2, num_samples=400, rng=rng)
+        self.assertEqual(len(caught), 0)
+        self.assertFalse(np.any(np.isnan(weights)))
+        has_zero_tok = np.any(seqs == 0, axis=1)
+        self.assertTrue(np.any(has_zero_tok))
+        np.testing.assert_array_equal(weights[has_zero_tok], 0.0)
+        self.assertTrue(np.all(weights[~has_zero_tok] > 0.0))
+
+        # Proposal with leading zero [0.0, 0.5, 0.5] must never draw index 0.
+        q_leading_zero = lambda history, step: np.array([0.0, 0.5, 0.5])
+        seqs2, weights2 = sample_sequences_with_weights(p_fn, q_leading_zero, [], length=2, num_samples=500, rng=rng)
+        self.assertFalse(np.any(seqs2 == 0))
+        self.assertTrue(np.all(np.isfinite(weights2)))
 
     def test_gradient_norms_and_exact_minibatch_variance(self):
         rng = np.random.default_rng(123)
@@ -160,6 +184,14 @@ class MonteCarloTests(unittest.TestCase):
             places=12,
         )
 
+        # Empirical minibatch_gradient at B = 2 matches exact mean and variance (with list inputs too).
+        x_list, y_list = x.tolist(), y.tolist()
+        for replace, expected_var in [(True, float(np.mean(wr_errors))), (False, float(np.mean(wor_errors)))]:
+            grads = [minibatch_gradient(model, x_list, y_list, batch_size=2, rng=rng, replace=replace) for _ in range(1500)]
+            self.assertLess(float(np.linalg.norm(np.mean(grads, axis=0) - exact_grad)), 0.03)
+            emp_var = float(np.mean([np.sum((g - exact_grad) ** 2) for g in grads]))
+            self.assertAlmostEqual(emp_var, expected_var, delta=expected_var * 0.15)
+
     def test_nonuniform_is_gradient_unbiased_optimal_and_biased_contrast(self):
         rng = np.random.default_rng(99)
         model = SoftmaxBigramModel(vocab_size=4)
@@ -184,13 +216,25 @@ class MonteCarloTests(unittest.TestCase):
         var_bad = theoretical_grad_variance(norms, exact_grad, batch_size=4, sample_probs=q_bad)
         self.assertLess(var_opt, var_unif)
         self.assertLess(var_unif, var_bad)
+        with self.assertRaises(ValueError):
+            theoretical_grad_variance(norms, exact_grad, batch_size=4, sample_probs=q_opt, replace=False)
 
-        # Verify exact single-sample expectation of IS vs. biased unweighted estimator.
+        # Verify exact single-sample expectation and nonuniform_gradient_moments helper.
         single_grads = [model.loss_and_grad(x[i : i + 1], y[i : i + 1])[1] for i in range(n)]
         expected_is = sum(q_opt[i] * (1.0 / (n * q_opt[i])) * single_grads[i] for i in range(n))
         expected_biased = sum(q_opt[i] * single_grads[i] for i in range(n))
         np.testing.assert_allclose(expected_is, exact_grad, atol=1e-12)
         self.assertGreater(float(np.linalg.norm(expected_biased - exact_grad)), 0.05)
+
+        is_var, is_bias_sq = nonuniform_gradient_moments(model, x, y, q_opt, exact_grad, batch_size=4, use_is_weights=True)
+        self.assertAlmostEqual(is_var, var_opt, places=12)
+        self.assertEqual(is_bias_sq, 0.0)
+
+        b_var, b_bias_sq = nonuniform_gradient_moments(model, x, y, q_opt, exact_grad, batch_size=4, use_is_weights=False)
+        hand_bias_sq = float(np.sum((expected_biased - exact_grad) ** 2))
+        hand_single_var = sum(q_opt[i] * float(np.sum((single_grads[i] - expected_biased) ** 2)) for i in range(n))
+        self.assertAlmostEqual(b_bias_sq, hand_bias_sq, places=12)
+        self.assertAlmostEqual(b_var, hand_single_var / 4.0, places=12)
 
         # Empirical check on weighted_gradient_estimate for IS vs. unweighted.
         is_grads = [weighted_gradient_estimate(model, x, y, q_opt, batch_size=4, rng=rng, use_is_weights=True) for _ in range(1500)]

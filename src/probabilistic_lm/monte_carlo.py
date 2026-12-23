@@ -16,10 +16,14 @@ def exact_sequence_prob(model, prompt_ids, target_ids):
     return prob
 
 
-def _sample_categorical(probs, size, rng):
-    cdf = np.cumsum(probs)
-    cdf[-1] = 1.0
-    return np.searchsorted(cdf, rng.random(size))
+def proposal_sequence_prob(proposal_fn, prompt_ids, target_ids):
+    """Compute exact Q(target_ids | prompt_ids) for a step-indexed proposal_fn(history, step)."""
+    history = list(prompt_ids)
+    prob = 1.0
+    for step, tid in enumerate(target_ids):
+        prob *= float(proposal_fn(tuple(history), step)[tid])
+        history.append(tid)
+    return prob
 
 
 def sample_sequences_with_weights(target_model, proposal_fn, prompt_ids, length, num_samples, rng):
@@ -30,7 +34,7 @@ def sample_sequences_with_weights(target_model, proposal_fn, prompt_ids, length,
     log_p = np.zeros(num_samples, dtype=float)
     log_q = np.zeros(num_samples, dtype=float)
 
-    # Group samples that share the same generated prefix to avoid redundant probability lookups.
+    # Batch samples by shared prefix so N=10,000 repeated trials run in seconds.
     groups = {(): np.arange(num_samples, dtype=np.int64)}
     for step in range(length):
         next_groups = {}
@@ -38,21 +42,23 @@ def sample_sequences_with_weights(target_model, proposal_fn, prompt_ids, length,
             history = prompt + prefix
             p_dist = target_fn(history)
             q_dist = proposal_fn(history, step)
-            draws = _sample_categorical(q_dist, len(idx), rng)
+            draws = rng.choice(len(q_dist), size=len(idx), p=q_dist)
 
             sequences[idx, step] = draws
             p_vals = p_dist[draws]
-            q_vals = q_dist[draws]
-            log_p[idx] += np.where(p_vals > 0.0, np.log(np.maximum(p_vals, 1e-300)), -np.inf)
-            log_q[idx] += np.log(q_vals)
+            pos = p_vals > 0.0
+            log_p[idx[pos]] += np.log(p_vals[pos])
+            log_p[idx[~pos]] = -np.inf
+            log_q[idx] += np.log(q_dist[draws])
 
             if step + 1 < length:
                 for tok in np.unique(draws):
-                    sub_idx = idx[draws == tok]
-                    next_groups[prefix + (int(tok),)] = sub_idx
+                    next_groups[prefix + (int(tok),)] = idx[draws == tok]
         groups = next_groups
 
-    weights = np.where(np.isfinite(log_p), np.exp(log_p - log_q), 0.0)
+    weights = np.zeros(num_samples, dtype=float)
+    valid = np.isfinite(log_p)
+    weights[valid] = np.exp(log_p[valid] - log_q[valid])
     return sequences, weights
 
 
@@ -160,6 +166,8 @@ def per_example_grad_norms(model, x, y):
 
 def minibatch_gradient(model, x, y, batch_size, rng, replace=False):
     """Estimate the full gradient using a uniform mini-batch of size batch_size."""
+    x = np.asarray(x, dtype=np.int64)
+    y = np.asarray(y, dtype=np.int64)
     idx = rng.choice(len(x), size=batch_size, replace=replace)
     _, grad = model.loss_and_grad(x[idx], y[idx])
     return grad
@@ -172,7 +180,7 @@ def weighted_gradient_estimate(model, x, y, sample_probs, batch_size, rng, use_i
     q = np.asarray(sample_probs, dtype=float)
     n = len(x)
 
-    idx = _sample_categorical(q, batch_size, rng)
+    idx = rng.choice(n, size=batch_size, replace=True, p=q)
     xb, yb = x[idx], y[idx]
     p = model.predict_probs()[xb]
 
@@ -203,6 +211,30 @@ def theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=None, 
         fpc = (n - batch_size) / (n - 1)
         return fpc * single_var / batch_size
 
+    if not replace:
+        raise ValueError("Non-uniform gradient variance assumes sampling with replacement")
     q = np.asarray(sample_probs, dtype=float)
     second_moment = float(np.sum((norms ** 2) / q) / (n ** 2))
     return (second_moment - g_exact_sq) / batch_size
+
+
+def nonuniform_gradient_moments(model, x, y, sample_probs, exact_grad, batch_size, use_is_weights=True):
+    """Compute exact theoretical (variance, bias_sq) for non-uniform mini-batch gradients."""
+    x = np.asarray(x, dtype=np.int64)
+    y = np.asarray(y, dtype=np.int64)
+    q = np.asarray(sample_probs, dtype=float)
+    norms = per_example_grad_norms(model, x, y)
+
+    if use_is_weights:
+        var = theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=q, replace=True)
+        return var, 0.0
+
+    diff = model.predict_probs()[x].copy()
+    diff[np.arange(len(x)), y] -= 1.0
+    diff *= q[:, None]
+    expected_grad = np.zeros_like(exact_grad, dtype=float)
+    np.add.at(expected_grad, x, diff)
+
+    bias_sq = float(np.sum((expected_grad - exact_grad) ** 2))
+    single_var = float(np.sum(q * (norms ** 2)) - np.sum(expected_grad ** 2))
+    return single_var / batch_size, bias_sq
