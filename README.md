@@ -34,10 +34,10 @@ When loading *Pride and Prejudice*, `load_gutenberg_text` strips the Project Gut
 
 ## Project Layout
 
-- `src/probabilistic_lm/`: core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, `softmax_bigram.py`, `decoding.py`, `evaluation.py`, `context_shift.py`, `monte_carlo.py`, `ensemble.py`).
+- `src/probabilistic_lm/`: core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, `softmax_bigram.py`, `decoding.py`, `evaluation.py`, `context_shift.py`, `monte_carlo.py`, `ensemble.py`, `validation.py`).
 - `tests/`: hand-checked unit tests for each module.
-- `experiments/`: one runnable script per section (`sec01_tokenization.py` through `sec07_ensemble.py`).
-- `results/`: saved tables, JSON summaries, and plots (`results/section1/` through `results/section7/`).
+- `experiments/`: one runnable script per section (`sec01_tokenization.py` through `sec08_validation.py`).
+- `results/`: saved tables, JSON summaries, and plots (`results/section1/` through `results/section8/`).
 - `report.md`: experiment write-ups, figures, and analysis.
 
 ## Running Experiments
@@ -84,4 +84,10 @@ Section 7 (weighted n-gram ensemble tuned via EM on validation, Law of Total Var
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec07_ensemble.py
 ```
 
-Outputs are saved under `results/section1/` through `results/section7/`.
+Section 8 (held-out test evaluation, block-level paired bootstrap CIs, paired t-test, Bonferroni correction, token-dependence VIF, power analysis, and McNemar's test on independent vs. dependent units):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec08_validation.py
+```
+
+Outputs are saved under `results/section1/` through `results/section8/`.
