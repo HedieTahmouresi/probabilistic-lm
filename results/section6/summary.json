@@ -330,15 +330,15 @@
     "train_loss": 2.405714377141835,
     "safe_lr_bound": 26.741784037558684,
     "exact_grad_norm": 0.004780631692762341,
-    "per_example_norm_min": 0.09050119590866523,
+    "per_example_norm_min": 0.0905011959086635,
     "per_example_norm_mean": 0.8899540078332502,
-    "per_example_norm_max": 1.3097077012005378,
-    "per_example_norm_cv": 0.20822208569964104,
+    "per_example_norm_max": 1.309707701200538,
+    "per_example_norm_cv": 0.20822208569964107,
     "single_sample_var_unif": 0.8263343660166605,
-    "single_sample_var_opt_is": 0.7919952816190827,
-    "single_sample_var_bad_is": 1.7059869126238358,
-    "opt_is_var_reduction": 0.04155591950400073,
-    "bad_is_var_inflation": 2.0645237361330313
+    "single_sample_var_opt_is": 0.7919952816190828,
+    "single_sample_var_bad_is": 1.7059869126238483,
+    "opt_is_var_reduction": 0.041555919504000616,
+    "bad_is_var_inflation": 2.0645237361330464
   },
   "minibatch_gradients": [
     {
@@ -346,7 +346,7 @@
       "batch_size": 1,
       "emp_mse": 0.83879128,
       "theory_var": 0.82633437,
-      "bias_norm": 0.05026,
+      "trial_mean_err_norm": 0.05026,
       "mean_cos_sim": 0.00597
     },
     {
@@ -354,7 +354,7 @@
       "batch_size": 4,
       "emp_mse": 0.20363068,
       "theory_var": 0.20658359,
-      "bias_norm": 0.026762,
+      "trial_mean_err_norm": 0.026762,
       "mean_cos_sim": 0.00951
     },
     {
@@ -362,7 +362,7 @@
       "batch_size": 16,
       "emp_mse": 0.05161849,
       "theory_var": 0.0516459,
-      "bias_norm": 0.012672,
+      "trial_mean_err_norm": 0.012672,
       "mean_cos_sim": 0.02105
     },
     {
@@ -370,7 +370,7 @@
       "batch_size": 64,
       "emp_mse": 0.01300544,
       "theory_var": 0.01291147,
-      "bias_norm": 0.007,
+      "trial_mean_err_norm": 0.007,
       "mean_cos_sim": 0.04212
     },
     {
@@ -378,7 +378,7 @@
       "batch_size": 256,
       "emp_mse": 0.00322453,
       "theory_var": 0.00322787,
-      "bias_norm": 0.003718,
+      "trial_mean_err_norm": 0.003718,
       "mean_cos_sim": 0.08487
     },
     {
@@ -386,7 +386,7 @@
       "batch_size": 1024,
       "emp_mse": 0.00081106,
       "theory_var": 0.00080697,
-      "bias_norm": 0.001608,
+      "trial_mean_err_norm": 0.001608,
       "mean_cos_sim": 0.16666
     },
     {
@@ -394,7 +394,7 @@
       "batch_size": 4096,
       "emp_mse": 0.00020041,
       "theory_var": 0.00020174,
-      "bias_norm": 0.000822,
+      "trial_mean_err_norm": 0.000822,
       "mean_cos_sim": 0.32114
     },
     {
@@ -402,7 +402,7 @@
       "batch_size": 8544,
       "emp_mse": 9.595e-05,
       "theory_var": 9.672e-05,
-      "bias_norm": 0.000585,
+      "trial_mean_err_norm": 0.000585,
       "mean_cos_sim": 0.43983
     },
     {
@@ -410,7 +410,7 @@
       "batch_size": 1,
       "emp_mse": 0.82932463,
       "theory_var": 0.82633437,
-      "bias_norm": 0.048969,
+      "trial_mean_err_norm": 0.048969,
       "mean_cos_sim": 0.00628
     },
     {
@@ -418,7 +418,7 @@
       "batch_size": 4,
       "emp_mse": 0.20922542,
       "theory_var": 0.20651105,
-      "bias_norm": 0.028719,
+      "trial_mean_err_norm": 0.028719,
       "mean_cos_sim": 0.01007
     },
     {
@@ -426,7 +426,7 @@
       "batch_size": 16,
       "emp_mse": 0.0520826,
       "theory_var": 0.05155522,
-      "bias_norm": 0.013936,
+      "trial_mean_err_norm": 0.013936,
       "mean_cos_sim": 0.02139
     },
     {
@@ -434,7 +434,7 @@
       "batch_size": 64,
       "emp_mse": 0.01288235,
       "theory_var": 0.01281626,
-      "bias_norm": 0.006253,
+      "trial_mean_err_norm": 0.006253,
       "mean_cos_sim": 0.04192
     },
     {
@@ -442,7 +442,7 @@
       "batch_size": 256,
       "emp_mse": 0.00311257,
       "theory_var": 0.00313152,
-      "bias_norm": 0.003106,
+      "trial_mean_err_norm": 0.003106,
       "mean_cos_sim": 0.08538
     },
     {
@@ -450,7 +450,7 @@
       "batch_size": 1024,
       "emp_mse": 0.00071355,
       "theory_var": 0.00071034,
-      "bias_norm": 0.001453,
+      "trial_mean_err_norm": 0.001453,
       "mean_cos_sim": 0.17748
     },
     {
@@ -458,7 +458,7 @@
       "batch_size": 4096,
       "emp_mse": 0.00010497,
       "theory_var": 0.00010504,
-      "bias_norm": 0.000606,
+      "trial_mean_err_norm": 0.000606,
       "mean_cos_sim": 0.42421
     },
     {
@@ -466,7 +466,7 @@
       "batch_size": 8544,
       "emp_mse": 0.0,
       "theory_var": 0.0,
-      "bias_norm": 0.0,
+      "trial_mean_err_norm": 0.0,
       "mean_cos_sim": 1.0
     }
   ],

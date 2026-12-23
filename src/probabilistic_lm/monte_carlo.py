@@ -157,11 +157,9 @@ def per_example_grad_norms(model, x, y):
     """Compute ||g_n(W)||_F = ||p(x_n) - e_{y_n}||_2 for each SoftmaxBigram pair."""
     x = np.asarray(x, dtype=np.int64)
     y = np.asarray(y, dtype=np.int64)
-    probs = model.predict_probs()
-    p_x = probs[x]
-    p_y = p_x[np.arange(len(x)), y]
-    sq_norm = np.sum(p_x ** 2, axis=1) - 2.0 * p_y + 1.0
-    return np.sqrt(np.maximum(0.0, sq_norm))
+    diff = model.predict_probs()[x]
+    diff[np.arange(len(x)), y] -= 1.0
+    return np.linalg.norm(diff, axis=1)
 
 
 def minibatch_gradient(model, x, y, batch_size, rng, replace=False):
@@ -182,10 +180,9 @@ def weighted_gradient_estimate(model, x, y, sample_probs, batch_size, rng, use_i
 
     idx = rng.choice(n, size=batch_size, replace=True, p=q)
     xb, yb = x[idx], y[idx]
-    p = model.predict_probs()[xb]
 
     # Row-wise gradient for each sampled pair is (p - e_y), scaled by 1 / (N * q_i) if IS-weighted.
-    diff = p.copy()
+    diff = model.predict_probs()[xb]
     diff[np.arange(batch_size), yb] -= 1.0
     if use_is_weights:
         weights = 1.0 / (n * q[idx])
@@ -206,6 +203,8 @@ def theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=None, 
         single_var = float(np.mean(norms ** 2)) - g_exact_sq
         if replace:
             return single_var / batch_size
+        if batch_size > n:
+            raise ValueError("batch_size cannot exceed n without replacement")
         if batch_size == n:
             return 0.0
         fpc = (n - batch_size) / (n - 1)
@@ -229,7 +228,7 @@ def nonuniform_gradient_moments(model, x, y, sample_probs, exact_grad, batch_siz
         var = theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=q, replace=True)
         return var, 0.0
 
-    diff = model.predict_probs()[x].copy()
+    diff = model.predict_probs()[x]
     diff[np.arange(len(x)), y] -= 1.0
     diff *= q[:, None]
     expected_grad = np.zeros_like(exact_grad, dtype=float)

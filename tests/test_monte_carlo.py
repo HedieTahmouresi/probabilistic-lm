@@ -112,11 +112,14 @@ class MonteCarloTests(unittest.TestCase):
         self.assertAlmostEqual(summary["mean"], p_true, delta=0.002)
         self.assertAlmostEqual(summary["var"], var_tilted, delta=var_tilted * 0.25)
 
-        # Temperature proposal preserves support and normalizes to 1.
-        temp_prop = make_temp_proposal(_toy_chain_prob, temperature=2.0)
+        # Temperature proposal matches p^(1/T) / sum(p^(1/T)) and preserves exact zeros.
+        p_with_zero = np.array([0.0, 0.8, 0.2])
+        temp_prop = make_temp_proposal(lambda history: p_with_zero, temperature=2.0)
         q_row = temp_prop((), 0)
-        self.assertAlmostEqual(float(np.sum(q_row)), 1.0, places=12)
-        self.assertTrue(np.all(q_row > 0.0))
+        expected_q = np.array([0.0, np.sqrt(0.8), np.sqrt(0.2)])
+        expected_q /= np.sum(expected_q)
+        self.assertEqual(q_row[0], 0.0)
+        np.testing.assert_allclose(q_row, expected_q, atol=1e-12)
 
     def test_zero_probability_target_and_proposal_boundaries(self):
         # Target gives token 0 zero probability, while proposal puts 0.5 on token 0.
@@ -159,10 +162,21 @@ class MonteCarloTests(unittest.TestCase):
             self.assertAlmostEqual(norms[i], float(np.linalg.norm(g_i)), places=12)
             self.assertAlmostEqual(norms[i] ** 2, brier_score_step(probs[x[i]], int(y[i])), places=12)
 
+        # Near-deterministic probabilities (p_y ~ 1 - 1e-8) must not cancel to 0.0.
+        sharp_model = SoftmaxBigramModel(vocab_size=3)
+        sharp_model.W = np.array([[20.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+        sharp_norm = per_example_grad_norms(sharp_model, [0], [0])[0]
+        p0 = sharp_model.predict_probs()[0]
+        expected_sharp = float(np.linalg.norm(p0 - np.array([1.0, 0.0, 0.0])))
+        self.assertGreater(sharp_norm, 1e-10)
+        np.testing.assert_allclose(sharp_norm, expected_sharp, rtol=1e-12, atol=0.0)
+
         # Full without-replacement batch matches exact gradient with zero variance.
         full_batch_grad = minibatch_gradient(model, x, y, batch_size=n, rng=rng, replace=False)
         np.testing.assert_allclose(full_batch_grad, exact_grad, atol=1e-12)
         self.assertEqual(theoretical_grad_variance(norms, exact_grad, batch_size=n, replace=False), 0.0)
+        with self.assertRaises(ValueError):
+            theoretical_grad_variance(norms, exact_grad, batch_size=n + 1, replace=False)
 
         # Cross-check exact variance formulas by enumerating all subsets for B = 2.
         wor_errors = [

@@ -1,4 +1,4 @@
-sampling,batch_size,emp_mse,theory_var,bias_norm,mean_cos_sim
+sampling,batch_size,emp_mse,theory_var,trial_mean_err_norm,mean_cos_sim
 with_replacement,1,0.83879128,0.82633437,0.05026,0.00597
 with_replacement,4,0.20363068,0.20658359,0.026762,0.00951
 with_replacement,16,0.05161849,0.0516459,0.012672,0.02105

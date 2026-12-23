@@ -27,22 +27,24 @@ GRAD_TRIALS = 300
 
 def run_gradient_trials(draw_fn, g_exact, num_trials):
     """Run repeated gradient trials and separate sample variance from raw and unbiased bias^2."""
-    g_exact_norm = float(np.linalg.norm(g_exact))
-    g_sum = np.zeros_like(g_exact)
-    sq_errs, cos_sims = np.empty(num_trials), np.empty(num_trials)
-    for t in range(num_trials):
-        g_hat = draw_fn()
-        g_sum += g_hat
-        sq_errs[t] = float(np.sum((g_hat - g_exact) ** 2))
-        hat_norm = float(np.linalg.norm(g_hat))
-        cos_sims[t] = float(np.sum(g_hat * g_exact) / (hat_norm * g_exact_norm)) if hat_norm > 0 else 0.0
+    grads = np.array([draw_fn() for _ in range(num_trials)])
+    g_mean = np.mean(grads, axis=0)
+    sample_var = float(np.sum((grads - g_mean) ** 2) / (num_trials - 1))
+    raw_bias_sq = float(np.sum((g_mean - g_exact) ** 2))
+    emp_mse = float(np.mean(np.sum((grads - g_exact) ** 2, axis=(1, 2))))
 
-    raw_bias_sq = float(np.sum((g_sum / num_trials - g_exact) ** 2))
-    emp_mse = float(np.mean(sq_errs))
-    sample_var = max(0.0, emp_mse - raw_bias_sq) * num_trials / (num_trials - 1)
+    g_exact_norm = float(np.linalg.norm(g_exact))
+    hat_norms = np.linalg.norm(grads, axis=(1, 2))
+    dots = np.sum(grads * g_exact, axis=(1, 2))
+    cos_sims = np.zeros(num_trials)
+    nz = hat_norms > 0
+    cos_sims[nz] = dots[nz] / (hat_norms[nz] * g_exact_norm)
     return {
-        "emp_mse": emp_mse, "sample_var": sample_var,
-        "raw_bias_sq": raw_bias_sq, "unbiased_bias_sq": raw_bias_sq - sample_var / num_trials,
+        "emp_mse": emp_mse,
+        "sample_var": sample_var,
+        "raw_bias_sq": raw_bias_sq,
+        "unbiased_bias_sq": raw_bias_sq - sample_var / num_trials,
+        "trial_mean_err_norm": math.sqrt(raw_bias_sq),
         "mean_cos_sim": float(np.mean(cos_sims)),
     }
 
@@ -112,7 +114,14 @@ def main():
     std_normal = np.exp(-0.5 * z_grid ** 2) / math.sqrt(2.0 * math.pi)
     for ax, n, row in zip(axes.flat, SAMPLE_SIZES, lln_rows):
         z = clt_zscores[n]
-        ax.hist(z, bins=min(22, max(8, len(np.unique(z)))), density=True, alpha=0.65, color="tab:blue", edgecolor="white")
+        if n <= 100:
+            theory_se = math.sqrt(p_mod * (1.0 - p_mod) / n)
+            k_min = int(round((z.min() * theory_se + p_mod) * n))
+            k_max = int(round((z.max() * theory_se + p_mod) * n))
+            bins = ((np.arange(k_min, k_max + 2) - 0.5) / n - p_mod) / theory_se
+        else:
+            bins = 22
+        ax.hist(z, bins=bins, density=True, alpha=0.65, color="tab:blue", edgecolor="white")
         ax.plot(z_grid, std_normal, "r-", lw=1.6, label=r"$\mathcal{N}(0, 1)$")
         ax.set(xlim=(-3.5, 4.0), xlabel="Standardized Z", ylabel="Density",
                title=f"N = {n:,} (skew={row['skewness']:+.2f}, kurt={row['excess_kurtosis']:+.2f})")
@@ -132,7 +141,10 @@ def main():
     for pname, _, prop_fn in proposals:
         q_star = q_target_probs[pname]
         for n in SAMPLE_SIZES:
-            is_ests, snis_ests, ess_vals, max_w = (np.empty(IS_TRIALS) for _ in range(4))
+            is_ests = np.empty(IS_TRIALS)
+            snis_ests = np.empty(IS_TRIALS)
+            ess_vals = np.empty(IS_TRIALS)
+            max_w = np.empty(IS_TRIALS)
             for t in range(IS_TRIALS):
                 seqs, w = mc.sample_sequences_with_weights(prob_fn, prop_fn, prompt_ids, len(rare_ids), n, rng_is)
                 hits = np.all(seqs == rare_ids, axis=1).astype(float)
@@ -197,11 +209,18 @@ def main():
     for replace in (True, False):
         mode = "with_replacement" if replace else "without_replacement"
         for b in BATCH_SIZES + [n_pairs]:
-            res = run_gradient_trials(lambda b=b, r=replace: mc.minibatch_gradient(sm_model, x_sub, y_sub, b, rng_mb, replace=r), g_exact, GRAD_TRIALS)
+            res = run_gradient_trials(
+                lambda: mc.minibatch_gradient(sm_model, x_sub, y_sub, b, rng_mb, replace=replace),
+                g_exact,
+                GRAD_TRIALS,
+            )
             mb_rows.append({
-                "sampling": mode, "batch_size": b, "emp_mse": round(res["emp_mse"], 8),
+                "sampling": mode,
+                "batch_size": b,
+                "emp_mse": round(res["emp_mse"], 8),
                 "theory_var": round(mc.theoretical_grad_variance(norms, g_exact, b, replace=replace), 8),
-                "bias_norm": round(math.sqrt(res["raw_bias_sq"]), 6), "mean_cos_sim": round(res["mean_cos_sim"], 5),
+                "trial_mean_err_norm": round(res["trial_mean_err_norm"], 6),
+                "mean_cos_sim": round(res["mean_cos_sim"], 5),
             })
     save_csv(OUT_DIR / "minibatch_gradients.csv", mb_rows)
 
@@ -219,7 +238,13 @@ def main():
     nu_rows, rng_g = [], np.random.default_rng(SEED + 3)
     for sname, _, q_vec, use_w in grad_schemes:
         for b in IS_GRAD_BATCHES:
-            res = run_gradient_trials(lambda q=q_vec, b=b, w=use_w: mc.weighted_gradient_estimate(sm_model, x_sub, y_sub, q, b, rng_g, use_is_weights=w), g_exact, GRAD_TRIALS)
+            res = run_gradient_trials(
+                lambda: mc.weighted_gradient_estimate(
+                    sm_model, x_sub, y_sub, q_vec, b, rng_g, use_is_weights=use_w
+                ),
+                g_exact,
+                GRAD_TRIALS,
+            )
             t_var, t_bias_sq = mc.nonuniform_gradient_moments(sm_model, x_sub, y_sub, q_vec, g_exact, b, use_is_weights=use_w)
             nu_rows.append({
                 "scheme": sname, "batch_size": b, "emp_mse": round(res["emp_mse"], 8),
