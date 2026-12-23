@@ -3,9 +3,9 @@
 import math
 from statistics import NormalDist
 import numpy as np
-from scipy import stats  # Basic math only: Student-t CDF/quantile (stats.t.sf/ppf), not ttest_rel.
+from scipy import stats  # Student-t CDF and quantile
 
-from probabilistic_lm.evaluation import make_prob_fn
+from probabilistic_lm.evaluation import make_prob_fn, nll_from_prob
 from probabilistic_lm.tokenization import BOS_ID, EOS_ID
 
 _STD_NORMAL = NormalDist(0.0, 1.0)
@@ -14,8 +14,14 @@ _STD_NORMAL = NormalDist(0.0, 1.0)
 def collect_passage_nlls(model, encoded_passages, include_eos=True):
     """Return a list of 1D arrays holding per-token NLL (-ln p) for each non-empty passage."""
     ctx_len = model.order - 1 if hasattr(model, "order") else 1
-    use_scalar = hasattr(model, "prob")
-    prob_fn = None if use_scalar else make_prob_fn(model)
+    if hasattr(model, "prob"):
+        prob = model.prob
+    else:
+        prob_fn = make_prob_fn(model)
+
+        def prob(target, history):
+            return prob_fn(history)[target]
+
     passage_nlls = []
     for passage in encoded_passages:
         if not passage:
@@ -27,11 +33,7 @@ def collect_passage_nlls(model, encoded_passages, include_eos=True):
         for pos in range(ctx_len, len(seq)):
             history = seq[pos - ctx_len : pos]
             target = seq[pos]
-            if use_scalar:
-                p = float(model.prob(target, history))
-            else:
-                p = float(prob_fn(history)[target])
-            losses.append(math.inf if p <= 0.0 else -math.log(p))
+            losses.append(nll_from_prob(float(prob(target, history))))
         passage_nlls.append(np.asarray(losses, dtype=float))
     if not passage_nlls:
         raise ValueError("encoded_passages must contain at least one non-empty passage")
@@ -39,7 +41,7 @@ def collect_passage_nlls(model, encoded_passages, include_eos=True):
 
 
 def block_means(values, block_size):
-    """Split a 1D array into equal non-overlapping blocks of size block_size, dropping any remainder."""
+    """Average each non-overlapping block of block_size values and drop any remainder."""
     arr = np.asarray(values, dtype=float)
     if block_size <= 0:
         raise ValueError("block_size must be positive")
@@ -62,7 +64,7 @@ def paired_bootstrap_ci(losses_a, losses_b, num_resamples=5000, alpha=0.05, weig
     weighted_diffs = w * (a - b)
     observed = float(np.sum(weighted_diffs) / np.sum(w))
     rng = np.random.default_rng() if rng is None else rng
-    idx = rng.integers(0, n, size=(num_resamples, n), dtype=np.int32)
+    idx = rng.integers(0, n, size=(num_resamples, n))
     boot = np.sum(weighted_diffs[idx], axis=1) / np.sum(w[idx], axis=1)
     lo, hi = np.quantile(boot, [alpha / 2.0, 1.0 - alpha / 2.0])
     return {
@@ -134,9 +136,9 @@ def paired_test_power(effect_size, sd_diff, n_blocks, alpha=0.05):
 
 
 def required_blocks_for_power(effect_size, sd_diff, target_power=0.80, alpha=0.05):
-    """Minimum number of paired blocks needed to reach target_power at two-sided level alpha."""
-    if effect_size == 0.0 or sd_diff <= 0.0 or not (0.0 < alpha < 1.0) or not (0.5 < target_power < 1.0):
-        raise ValueError("Require effect_size != 0, sd_diff > 0, 0 < alpha < 1, and 0.5 < target_power < 1")
+    """Estimate the block count using normal critical values and the nearer rejection tail."""
+    if effect_size == 0.0 or sd_diff <= 0.0 or not (0 < alpha < 1 and 0.5 < target_power < 1):
+        raise ValueError("Require nonzero effect, positive SD, alpha in (0, 1), power in (0.5, 1)")
     z_alpha = _STD_NORMAL.inv_cdf(1.0 - alpha / 2.0)
     z_beta = _STD_NORMAL.inv_cdf(target_power)
     n_needed = ((z_alpha + z_beta) * float(sd_diff) / abs(float(effect_size))) ** 2
@@ -144,12 +146,10 @@ def required_blocks_for_power(effect_size, sd_diff, target_power=0.80, alpha=0.0
 
 
 def _binomial_two_sided_half_p(k, m):
-    if m == 0:
-        return 1.0
-    low = min(k, m - k)
-    log_half_m = -m * math.log(2.0)
-    log_m_fact = math.lgamma(m + 1)
-    tail = sum(math.exp(log_m_fact - math.lgamma(i + 1) - math.lgamma(m - i + 1) + log_half_m) for i in range(low + 1))
+    log_start = math.lgamma(m + 1) - m * math.log(2.0)
+    tail = 0.0
+    for i in range(min(k, m - k) + 1):
+        tail += math.exp(log_start - math.lgamma(i + 1) - math.lgamma(m - i + 1))
     return min(1.0, 2.0 * tail)
 
 

@@ -3,6 +3,7 @@
 import numpy as np
 
 from probabilistic_lm.evaluation import make_prob_fn
+from probabilistic_lm.softmax_bigram import softmax
 
 
 def exact_sequence_prob(model, prompt_ids, target_ids):
@@ -26,18 +27,20 @@ def proposal_sequence_prob(proposal_fn, prompt_ids, target_ids):
     return prob
 
 
-def sample_sequences_with_weights(target_model, prompt_ids, length, num_samples, rng, proposal_fn=None):
+def sample_sequences_with_weights(
+    target_model, prompt_ids, length, num_samples, rng, proposal_fn=None
+):
     """Draw sequences from proposal_fn (or target_model if None) and return (sequences, weights)."""
     target_fn = make_prob_fn(target_model)
     prompt = tuple(prompt_ids)
     sequences = np.empty((num_samples, length), dtype=np.int64)
     weights = np.ones(num_samples, dtype=float)
 
-    # Group samples by shared prefix so N=10,000 repeated trials run in seconds.
-    groups = {(): np.arange(num_samples, dtype=np.int64)}
+    # Batch samples that share the same generated prefix so large N x trials stays fast.
+    prefix_groups = {(): np.arange(num_samples, dtype=np.int64)}
     for step in range(length):
         next_groups = {}
-        for prefix, idx in groups.items():
+        for prefix, idx in prefix_groups.items():
             history = prompt + prefix
             p_dist = target_fn(history)
             if proposal_fn is None:
@@ -50,8 +53,9 @@ def sample_sequences_with_weights(target_model, prompt_ids, length, num_samples,
             sequences[idx, step] = draws
             if step + 1 < length:
                 for tok in np.unique(draws):
-                    next_groups[prefix + (int(tok),)] = idx[draws == tok]
-        groups = next_groups
+                    mask = draws == tok
+                    next_groups[prefix + (int(tok),)] = idx[mask]
+        prefix_groups = next_groups
 
     return sequences, weights
 
@@ -80,10 +84,7 @@ def make_temp_proposal(model, temperature):
         p = prob_fn(history)
         q = np.zeros_like(p)
         pos = p > 0.0
-        scaled = np.log(p[pos]) / temperature
-        scaled -= np.max(scaled)
-        exp_vals = np.exp(scaled)
-        q[pos] = exp_vals / np.sum(exp_vals)
+        q[pos] = softmax(np.log(p[pos]), temperature=temperature)
         return q
 
     return proposal
@@ -91,30 +92,22 @@ def make_temp_proposal(model, temperature):
 
 def importance_sampling_estimate(f_vals, weights):
     """Compute unbiased Importance Sampling estimate (1 / N) * sum(w_i * f_i)."""
-    return float(np.mean(np.asarray(weights, dtype=float) * np.asarray(f_vals, dtype=float)))
-
-
-def effective_sample_size(weights):
-    """Compute Kish Effective Sample Size: (sum w_i)^2 / sum(w_i^2)."""
     w = np.asarray(weights, dtype=float)
-    denom = float(np.sum(w ** 2))
-    return 0.0 if denom == 0.0 else float((np.sum(w) ** 2) / denom)
+    f = np.asarray(f_vals, dtype=float)
+    return float(np.mean(w * f))
 
 
 def trial_summary(estimates, true_value):
-    """Summarize repeated-trial mean, bias, variance, RMSE, and skewness."""
+    """Summarize repeated-trial mean, bias, variance, std, and RMSE."""
     est = np.asarray(estimates, dtype=float)
     mean = float(np.mean(est))
     var = float(np.var(est, ddof=1)) if len(est) > 1 else 0.0
-    pop_std = float(np.std(est))
-    skew = float(np.mean(((est - mean) / pop_std) ** 3)) if pop_std > 0.0 else 0.0
     return {
         "mean": mean,
         "bias": mean - float(true_value),
         "var": var,
         "std": float(np.sqrt(var)),
         "rmse": float(np.sqrt(np.mean((est - true_value) ** 2))),
-        "skewness": skew,
     }
 
 
@@ -136,8 +129,10 @@ def minibatch_gradient(model, x, y, batch_size, rng, replace=False):
     return grad
 
 
-def weighted_gradient_estimate(model, x, y, sample_probs, batch_size, rng, use_is_weights=True):
-    """Estimate the gradient under non-uniform sampling q, with or without 1/(N*q_i) IS weights."""
+def weighted_gradient_estimate(
+    model, x, y, sample_probs, batch_size, rng, use_is_weights=True
+):
+    """Estimate the gradient under non-uniform sampling q, with or without 1/(N*q_i) weights."""
     x = np.asarray(x, dtype=np.int64)
     y = np.asarray(y, dtype=np.int64)
     q = np.asarray(sample_probs, dtype=float)
@@ -154,25 +149,39 @@ def weighted_gradient_estimate(model, x, y, sample_probs, batch_size, rng, use_i
     return grad
 
 
-def theoretical_grad_variance(norms, exact_grad, batch_size, sample_probs=None, replace=True):
-    """Compute exact E[||g_hat - g_exact||_F^2] for uniform or IS-weighted mini-batch gradients."""
+def expected_biased_gradient(model, x, y, sample_probs):
+    """Compute E_q[g_i(W)] = sum_n q_n * g_n(W) for non-uniform sampling without IS weights."""
+    x = np.asarray(x, dtype=np.int64)
+    y = np.asarray(y, dtype=np.int64)
+    q = np.asarray(sample_probs, dtype=float)
+    diff = model.predict_probs()[x]
+    diff[np.arange(len(x)), y] -= 1.0
+    grad = np.zeros_like(model.W)
+    np.add.at(grad, x, diff * q[:, None])
+    return grad
+
+
+def theoretical_minibatch_variance(norms, exact_grad, batch_size, replace=True):
+    """Compute exact E[||g_hat - g_exact||_F^2] for a uniform mini-batch of size B."""
     norms = np.asarray(norms, dtype=float)
     n = len(norms)
     g_exact_sq = float(np.sum(np.asarray(exact_grad, dtype=float) ** 2))
+    single_var = float(np.mean(norms ** 2)) - g_exact_sq
+    if replace:
+        return single_var / batch_size
+    if batch_size > n:
+        raise ValueError("batch size cannot exceed population size without replacement")
+    if batch_size == n:
+        return 0.0
+    fpc = (n - batch_size) / (n - 1)
+    return fpc * single_var / batch_size
 
-    if sample_probs is None:
-        single_var = float(np.mean(norms ** 2)) - g_exact_sq
-        if replace:
-            return single_var / batch_size
-        if batch_size > n:
-            raise ValueError("batch_size cannot exceed n without replacement")
-        if batch_size == n:
-            return 0.0
-        fpc = (n - batch_size) / (n - 1)
-        return fpc * single_var / batch_size
 
-    if not replace:
-        raise ValueError("Non-uniform gradient variance assumes sampling with replacement")
+def theoretical_is_grad_variance(norms, exact_grad, sample_probs, batch_size):
+    """Compute exact E[||g_hat_IS - g_exact||_F^2] for IS-weighted gradient sampling."""
+    norms = np.asarray(norms, dtype=float)
     q = np.asarray(sample_probs, dtype=float)
+    n = len(norms)
+    g_exact_sq = float(np.sum(np.asarray(exact_grad, dtype=float) ** 2))
     second_moment = float(np.sum((norms ** 2) / q) / (n ** 2))
     return (second_moment - g_exact_sq) / batch_size

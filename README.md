@@ -9,7 +9,7 @@ Create a Python 3.12 virtual environment, install dependencies, and run the test
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=src .venv/bin/python -W error -m unittest discover -s tests -v
 ```
 
 ## Datasets
@@ -31,6 +31,8 @@ sha256sum -c data/SHA256SUMS
 ```
 
 When loading *Pride and Prejudice*, `load_gutenberg_text` strips the Project Gutenberg `*** START OF ... ***` and `*** END OF ... ***` boilerplate markers so the ebook body is evaluated.
+
+I split Tiny Shakespeare on blank lines and kept the separators with their passages. In file order, the first 5,777 passages are training data, the next 722 are for validation, and the last 723 are held out for Section 8. I build the vocabularies and fit the component models on training data. I choose hyperparameters and fit ensemble weights on validation.
 
 ## Project Layout
 
@@ -84,7 +86,7 @@ Section 7 (weighted n-gram ensemble tuned via EM on validation, Law of Total Var
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec07_ensemble.py
 ```
 
-Section 8 (held-out test evaluation, block-level paired bootstrap CIs, paired t-test, Bonferroni correction, token-dependence VIF, power analysis, and McNemar's test on independent vs. dependent units):
+Section 8 (held-out test evaluation, block-level paired bootstrap CIs, paired t-tests with Bonferroni correction, token-dependence VIF, power analysis, and McNemar's test on sampled passages and synthetic data):
 
 ```sh
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec08_validation.py

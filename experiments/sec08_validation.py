@@ -1,14 +1,19 @@
-"""Section 8: Statistical validation on held-out test split."""
+"""Statistical validation of frozen models on the held-out Shakespeare split."""
 
 import math
 from pathlib import Path
 from statistics import NormalDist
+
 import numpy as np
 
 from common import load_shakespeare, plt, save_csv, save_fig, save_json
+from sec07_ensemble import score_model
 from probabilistic_lm.count_models import NGramModel
-from probabilistic_lm.ensemble import WeightedNGramEnsemble, collect_component_probs, collect_top1_predictions, fit_weights_em
-from probabilistic_lm.evaluation import evaluate_passages
+from probabilistic_lm.ensemble import (
+    WeightedNGramEnsemble, collect_component_probs, fit_weights_em,
+)
+from probabilistic_lm.evaluation import bits_per_byte, is_lossless
+from probabilistic_lm.tokenization import UNK_ID
 from probabilistic_lm.validation import (
     block_se_and_vif, bonferroni_correction, collect_passage_nlls, lag_autocorrelation,
     mcnemar_test, paired_bootstrap_ci, paired_t_test, paired_test_power, required_blocks_for_power,
@@ -17,37 +22,37 @@ from probabilistic_lm.validation import (
 OUT_DIR = Path("results/section8")
 SEED = 42
 ALPHA = 0.05
-NUM_BOOT = 10000
-TOP_K = 5
+NUM_BOOT = 5000
 CHAR_ALPHAS = {1: 1e-5, 2: 0.5, 3: 0.1}
 WORD_ALPHAS = {1: 2.0, 2: 0.001, 3: 0.001}
-PRACTICAL_THRESHOLD = 0.05  # nats/token (~5% relative perplexity change)
-BLOCK_SIZES = [1, 10, 50, 200, 1000]
-MAX_LAG = 20
-POWER_EFFECTS = [0.01, 0.02, 0.05, 0.10]
+PRACTICAL_THRESHOLD = 0.05  # nats per target
+BLOCK_SIZES = [1, 10, 50, 200, 500]
+MAX_LAG = 12
+POWER_EFFECTS = [0.01, 0.02, 0.05]
+TARGET_POWER = 0.80
 SYNTH_TRIALS = 500
 SYNTH_N = 1000
 MARKOV_RHOS = [0.0, 0.3, 0.6, 0.8]
 
-# Direction is always Delta = L_A - L_B (negative means Model A beats Model B).
 PAIR_SPECS = [
-    ("ensemble", "trigram"), ("ensemble", "bigram"), ("ensemble", "unigram"),
-    ("trigram", "bigram"), ("trigram", "unigram"), ("bigram", "unigram"),
+    ("char", "ensemble", "trigram"),
+    ("char", "trigram", "bigram"),
+    ("char", "bigram", "unigram"),
+    ("word", "ensemble", "bigram"),
+    ("word", "trigram", "bigram"),
+    ("word", "trigram", "unigram"),
 ]
-DEPENDENCE_SPECS = [
-    ("char", "ensemble", "trigram", "Char: Ensemble - Trigram", "tab:blue", (-68, 8)),
-    ("char", "trigram", "bigram", "Char: Trigram - Bigram", "tab:cyan", (8, 5)),
-    ("word", "ensemble", "bigram", "Word: Ensemble - Bigram", "tab:orange", (-34, 10)),
-]
+DEPENDENCE_SPECS = [("char", "ensemble", "trigram"), ("word", "ensemble", "bigram")]
 MCNEMAR_PAIRS = [
-    ("char", "ensemble", "trigram"), ("char", "trigram", "bigram"),
-    ("word", "ensemble", "bigram"), ("word", "ensemble", "trigram"),
+    ("char", "ensemble", "trigram"),
+    ("char", "trigram", "bigram"),
+    ("word", "ensemble", "bigram"),
 ]
 
 
 def simulate_markov_pairs(n, p11, p10, p01, rho, rng):
-    probs = np.array([p11, p10, p01, 1.0 - (p11 + p10 + p01)], dtype=float)
-    states = np.empty(n, dtype=np.int64)
+    probs = [p11, p10, p01, 1.0 - (p11 + p10 + p01)]
+    states = np.empty(n, dtype=int)
     states[0] = rng.choice(4, p=probs)
     copy_mask = rng.random(n) < rho
     fresh = rng.choice(4, size=n, p=probs)
@@ -58,262 +63,265 @@ def simulate_markov_pairs(n, p11, p10, p01, rho, rng):
 
 def main():
     data = load_shakespeare()
-    test_raw = data["splits"]["test"]
     splits = {"char": data["character"], "word": data["word"]}
     alphas = {"char": CHAR_ALPHAS, "word": WORD_ALPHAS}
-    n_family = 2 * len(PAIR_SPECS)
-    bonf_alpha = ALPHA / n_family
-
-    # 1. Fit frozen models on train + tune EM weights on validation, then evaluate held-out test.
-    models = {}
+    rng_pos = np.random.default_rng(SEED + 4)
+    sampled_hits = {}
     em_weights = {}
     test_nlls = {}
     summary_rows = []
-    for tok in ("char", "word"):
-        vocab = splits[tok]["vocab"]
-        base = [NGramModel(o, len(vocab), "bayesian", alphas[tok][o]).fit(splits[tok]["train"]) for o in (1, 2, 3)]
-        w_em, _ = fit_weights_em(collect_component_probs(base, splits[tok]["val"], include_eos=True))
-        em_weights[tok] = w_em.tolist()
-        tok_models = [("unigram", base[0]), ("bigram", base[1]), ("trigram", base[2]), ("ensemble", WeightedNGramEnsemble(base, w_em))]
-        for name, model in tok_models:
-            models[(tok, name)] = model
-            test_nlls[(tok, name)] = collect_passage_nlls(model, splits[tok]["test"], include_eos=True)
-            ev = evaluate_passages(model, splits[tok]["test"], raw_passages=test_raw, vocab=vocab, top_k=TOP_K, include_eos=True)
-            tm = ev["token_level"]
+
+    for tok, split in splits.items():
+        vocab = split["vocab"]
+        base = []
+        for order in (1, 2, 3):
+            model = NGramModel(order, len(vocab), "bayesian", alphas[tok][order])
+            base.append(model.fit(split["train"]))
+        val_probs = collect_component_probs(base, split["val"], include_eos=True)
+        weights, _ = fit_weights_em(val_probs)
+        em_weights[tok] = weights.tolist()
+        test = split["test"]
+        raw = [p for p, ids in zip(data["splits"]["test"], test) if ids]
+        passages = [ids for ids in test if ids]
+        sizes = [len(p) + 1 for p in passages]
+        n_targets = sum(sizes)
+        n_passages = len(passages)
+        unk = sum(target == UNK_ID for p in passages for target in p)
+        lossless = is_lossless(passages, raw, vocab)
+        # Pick one common target (including EOS) per passage for all model pairs.
+        slots = [rng_pos.integers(size) for size in sizes]
+        indices = np.cumsum(sizes) - sizes + slots
+
+        names = ("unigram", "bigram", "trigram", "ensemble")
+        models = [*base, WeightedNGramEnsemble(base, weights)]
+        for offset, (name, model) in enumerate(zip(names, models)):
+            test_nlls[tok, name] = collect_passage_nlls(model, passages)
+            metrics, _, _, hits = score_model(model, passages, SEED + offset)
+            sampled_hits[tok, name] = np.asarray(hits)[indices]
+            bpb = None
+            if lossless:
+                total_bits = metrics["tok_nll"] * n_targets / math.log(2)
+                bpb = bits_per_byte(total_bits, raw, passages, vocab)
             summary_rows.append({
-                "tokenizer": tok, "model": name, "num_docs": ev["num_docs"], "num_tokens": ev["num_tokens"],
-                "unk_rate": round(ev["unk_tokens"] / (ev["num_tokens"] - ev["num_docs"]), 6),
-                "tok_nll": round(tm["nll"], 6), "doc_nll": round(ev["doc_level"]["nll"], 6),
-                "tok_ppl": round(tm["perplexity"], 4), "tok_bpb": round(tm["bpb"], 6) if tm["bpb"] is not None else None,
-                "tok_top1": round(tm["top1_acc"], 6), "tok_top5": round(tm["topk_acc"], 6), "tok_brier": round(tm["brier"], 6),
+                "tokenizer": tok, "model": name, "num_docs": n_passages, "num_tokens": n_targets,
+                "unk_rate": unk / (n_targets - n_passages),
+                "tok_nll": metrics["tok_nll"], "doc_nll": metrics["doc_nll"],
+                "tok_ppl": metrics["tok_ppl"], "tok_bpb": bpb,
+                "tok_top1": metrics["tok_top1"], "tok_top5": metrics["tok_top5"],
+                "tok_brier": metrics["tok_brier"],
             })
     save_csv(OUT_DIR / "test_summary.csv", summary_rows)
 
-    # 2. Pairwise comparisons: shared-seed Paired Bootstrap CI, Paired t-test, and Bonferroni (K=12).
+    n_blocks = len(test_nlls["char", "unigram"])
+    n_family = len(PAIR_SPECS)
+    bonf_alpha = ALPHA / n_family
+    lengths = {tok: [len(loss) for loss in test_nlls[tok, "unigram"]] for tok in splits}
+    doc_means = {}
+    for key, losses in test_nlls.items():
+        doc_means[key] = [float(np.mean(loss)) for loss in losses]
     pair_rows = []
-    n_blocks = len(test_nlls[("char", "unigram")])
-    pair_idx = 0
-    for tok in ("char", "word"):
-        lengths = np.array([len(a) for a in test_nlls[(tok, "unigram")]], dtype=float)
-        doc_means = {m: np.array([float(np.mean(a)) for a in test_nlls[(tok, m)]]) for m in ("unigram", "bigram", "trigram", "ensemble")}
-        for m_a, m_b in PAIR_SPECS:
-            pair_seed = SEED + pair_idx
-            pair_idx += 1
-            tt = paired_t_test(doc_means[m_a], doc_means[m_b], ALPHA)
-            bt = paired_bootstrap_ci(doc_means[m_a], doc_means[m_b], NUM_BOOT, ALPHA, lengths, np.random.default_rng(pair_seed))
-            bb = paired_bootstrap_ci(doc_means[m_a], doc_means[m_b], NUM_BOOT, bonf_alpha, lengths, np.random.default_rng(pair_seed))
-            pair_rows.append({
-                "tokenizer": tok, "model_a": m_a, "model_b": m_b, "num_blocks": len(lengths),
-                "tok_diff": round(bt["diff"], 6), "rel_ppl_change": round(math.exp(bt["diff"]) - 1.0, 6),
-                "boot_tok_se": round(bt["se"], 6), "boot_tok_ci95_lo": round(bt["ci_low"], 6),
-                "boot_tok_ci95_hi": round(bt["ci_high"], 6), "boot_tok_bonf_lo": round(bb["ci_low"], 6),
-                "boot_tok_bonf_hi": round(bb["ci_high"], 6), "doc_diff": round(tt["mean_diff"], 6),
-                "doc_sd_diff": round(tt["sd_diff"], 6), "t_stat": round(tt["t_stat"], 4), "p_value": tt["p_value"],
-                "cohen_d": round(tt["cohen_d"], 4), "practically_important": abs(bt["diff"]) >= PRACTICAL_THRESHOLD,
-            })
-    bonf = bonferroni_correction([r["p_value"] for r in pair_rows], ALPHA)
-    for row, p_adj, rej in zip(pair_rows, bonf["p_adjusted"], bonf["reject"]):
-        row["p_bonf"] = p_adj
-        row["sig_bonf"] = rej
-    pair_lookup = {(r["tokenizer"], r["model_a"], r["model_b"]): r for r in pair_rows}
+    p_values = []
+    bootstrap_ses = {}
+    doc_sds = {}
+
+    for pair_idx, (tok, a, b) in enumerate(PAIR_SPECS):
+        a_means = doc_means[tok, a]
+        b_means = doc_means[tok, b]
+        seed = SEED + pair_idx
+        # The intervals use the same draws, with both models paired on each sampled passage.
+        boot = paired_bootstrap_ci(a_means, b_means, NUM_BOOT, ALPHA, lengths[tok],
+                                   np.random.default_rng(seed))
+        bonf_boot = paired_bootstrap_ci(a_means, b_means, NUM_BOOT, bonf_alpha, lengths[tok],
+                                        np.random.default_rng(seed))
+        test = paired_t_test(a_means, b_means, ALPHA)
+        bootstrap_ses[tok, a, b] = boot["se"]
+        doc_sds[tok, a, b] = test["sd_diff"]
+        p_values.append(test["p_value"])
+        pair_rows.append({
+            "tokenizer": tok, "model_a": a, "model_b": b,
+            "tok_diff": boot["diff"], "boot_tok_ci95_lo": boot["ci_low"],
+            "boot_tok_ci95_hi": boot["ci_high"], "boot_tok_bonf_lo": bonf_boot["ci_low"],
+            "boot_tok_bonf_hi": bonf_boot["ci_high"], "doc_diff": test["mean_diff"],
+            "t_stat": test["t_stat"],
+            "practically_important": abs(boot["diff"]) >= PRACTICAL_THRESHOLD,
+        })
+    bonf = bonferroni_correction(p_values, ALPHA)
+    for row, p in zip(pair_rows, bonf["p_adjusted"]):
+        row["p_bonf"] = p
     save_csv(OUT_DIR / "pairwise_comparisons.csv", pair_rows)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.9))
-    for ax, tok, title in zip(axes, ("char", "word"), ("Character", "Word")):
-        sub = [r for r in pair_rows if r["tokenizer"] == tok]
-        y = np.arange(len(sub))
-        diffs = np.array([r["tok_diff"] for r in sub])
-        err95 = [diffs - [r["boot_tok_ci95_lo"] for r in sub], [r["boot_tok_ci95_hi"] for r in sub] - diffs]
-        err_b = [diffs - [r["boot_tok_bonf_lo"] for r in sub], [r["boot_tok_bonf_hi"] for r in sub] - diffs]
-        ax.axvspan(-PRACTICAL_THRESHOLD, PRACTICAL_THRESHOLD, color="tab:red", alpha=0.08, label=f"Practical band (±{PRACTICAL_THRESHOLD} nats)")
-        ax.axvline(-PRACTICAL_THRESHOLD, color="tab:red", ls=":", lw=1.0)
-        ax.axvline(PRACTICAL_THRESHOLD, color="tab:red", ls=":", lw=1.0)
-        ax.errorbar(diffs, y, xerr=err_b, fmt="none", ecolor="tab:gray", elinewidth=1.4, capsize=3, label=f"Bonferroni CI (K={n_family})")
-        ax.errorbar(diffs, y, xerr=err95, fmt="o", color="tab:blue", ecolor="tab:blue", elinewidth=2.4, ms=3.5, label=f"{int((1 - ALPHA) * 100)}% Paired Bootstrap CI")
-        ax.axvline(0.0, color="black", ls="--", lw=1.0, label=r"Null ($\Delta = 0$)")
-        ax.set(yticks=y, title=f"{title} Held-Out Test (B = {n_blocks})", xlabel=r"Corpus NLL difference $\Delta = L_A - L_B$ (nats/token, negative = A better)")
-        ax.set_yticklabels([f"{r['model_a']} - {r['model_b']}" for r in sub], fontsize=8.5)
-        ax.invert_yaxis()
-        ax.grid(axis="x", alpha=0.25)
-        if tok == "char":
-            ins = ax.inset_axes([0.50, 0.06, 0.45, 0.22])
-            ins.axvspan(-PRACTICAL_THRESHOLD, PRACTICAL_THRESHOLD, color="tab:red", alpha=0.08)
-            ins.axvline(-PRACTICAL_THRESHOLD, color="tab:red", ls=":", lw=1.0)
-            ins.axvline(0.0, color="black", ls="--", lw=1.0)
-            ins.errorbar([diffs[0]], [0], xerr=[[err_b[0][0]], [err_b[1][0]]], fmt="none", ecolor="tab:gray", elinewidth=1.4, capsize=3)
-            ins.errorbar([diffs[0]], [0], xerr=[[err95[0][0]], [err95[1][0]]], fmt="o", color="tab:blue", ecolor="tab:blue", elinewidth=2.4, ms=3.5)
-            ins.set(xlim=(-0.06, 0.01), ylim=(-0.6, 0.6), yticks=[], xticks=[-0.05, -0.025, 0.0])
-            ins.tick_params(labelsize=7.5)
-            ins.set_title("Zoom: ensemble - trigram", fontsize=7.8, pad=3)
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=4, fontsize=8.5, frameon=True)
-    save_fig(fig, OUT_DIR / "paired_bootstrap.png", rect=(0.0, 0.0, 1.0, 0.91))
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    for tok, ax in zip(splits, axes):
+        rows = [r for r in pair_rows if r["tokenizer"] == tok]
+        y = np.arange(len(rows))
+        diffs = np.array([r["tok_diff"] for r in rows])
+        lo95 = [r["boot_tok_ci95_lo"] for r in rows]
+        hi95 = [r["boot_tok_ci95_hi"] for r in rows]
+        lo_bonf = [r["boot_tok_bonf_lo"] for r in rows]
+        hi_bonf = [r["boot_tok_bonf_hi"] for r in rows]
+        band = PRACTICAL_THRESHOLD
+        ax.axvspan(-band, band, color="tab:red", alpha=0.12, label=f"Within ±{band:g} nats")
+        ax.axvline(0, color="black", ls="--", lw=1, label="Zero difference")
+        ax.errorbar(diffs, y, xerr=[diffs - lo_bonf, hi_bonf - diffs], fmt="none",
+                    color="black", capsize=6, label=f"Bonferroni CI (K={n_family})")
+        ax.errorbar(diffs, y, xerr=[diffs - lo95, hi95 - diffs], fmt="o",
+                    color="tab:blue", capsize=3, ms=3, label=f"{1 - ALPHA:.0%} bootstrap CI")
+        ax.set(yticks=y, yticklabels=[f"{r['model_a']} − {r['model_b']}" for r in rows],
+               ylim=(len(rows) - 0.35, -0.45), title=f"{tok.title()} ({n_blocks} passages)",
+               xlabel="Corpus NLL difference A − B (nats per target)")
+        ax.grid(axis="x", alpha=0.3)
+        ax.legend(fontsize=8)
+    save_fig(fig, OUT_DIR / "paired_bootstrap.png")
 
-    # 3. Token dependence: lag autocorrelation, fixed-block VIF, and Step-2 passage VIF.
     acf_rows = []
     dep_rows = []
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.4))
-    for tok, m_a, m_b, label, color, offset in DEPENDENCE_SPECS:
-        pass_diffs = [a - b for a, b in zip(test_nlls[(tok, m_a)], test_nlls[(tok, m_b)])]
-        tok_diffs = np.concatenate(pass_diffs)
-        rhos = lag_autocorrelation(tok_diffs, MAX_LAG)
-        for lag, rho in enumerate(rhos, start=1):
-            acf_rows.append({"pair": label, "lag": lag, "autocorr": round(rho, 6)})
-        ax1.plot(range(1, MAX_LAG + 1), rhos, marker="o", ms=3.5, color=color, label=label)
-        se_rows = block_se_and_vif(tok_diffs, BLOCK_SIZES)
-        for sr in se_rows:
-            dep_rows.append({"pair": label, "unit": "fixed_block", "block_size": sr["block_size"], "num_blocks": sr["num_blocks"],
-                             "se": round(sr["se"], 6), "vif": round(sr["vif"], 4), "n_eff": round(sr["n_eff"], 1)})
-        ax2.plot([sr["block_size"] for sr in se_rows], [sr["vif"] for sr in se_rows], marker="s", ms=5.5, color=color, zorder=4, label=label)
-        se_pass = pair_lookup[(tok, m_a, m_b)]["boot_tok_se"]
-        vif_pass = (se_pass / se_rows[0]["se"]) ** 2
-        mean_m = round(float(np.mean([len(a) for a in pass_diffs])), 2)
-        dep_rows.append({"pair": label, "unit": "passage", "block_size": mean_m, "num_blocks": len(pass_diffs),
-                         "se": round(se_pass, 6), "vif": round(vif_pass, 4), "n_eff": round(len(tok_diffs) / vif_pass, 1)})
-        ax2.scatter([mean_m], [vif_pass], marker="D", s=65, color=color, edgecolor="black", linewidths=0.9, zorder=6)
-        tag = f"Passage ({vif_pass:.2f})" if label == "Char: Ensemble - Trigram" else f"{vif_pass:.2f}"
-        ax2.annotate(tag, (mean_m, vif_pass), xytext=offset, textcoords="offset points", fontsize=8)
+    fig, (ax_acf, ax_vif) = plt.subplots(1, 2, figsize=(11, 4))
+    lags = range(1, MAX_LAG + 1)
+    for (tok, a, b), color in zip(DEPENDENCE_SPECS, ("tab:blue", "tab:orange")):
+        label = f"{tok.title()} {a.title()} − {b.title()}"
+        diffs = np.concatenate(test_nlls[tok, a]) - np.concatenate(test_nlls[tok, b])
+        rhos = lag_autocorrelation(diffs, MAX_LAG)
+        for lag, rho in zip(lags, rhos):
+            acf_rows.append({"pair": label, "lag": lag, "autocorr": rho})
+        ax_acf.plot(lags, rhos, "o-", color=color, label=label)
+        fixed = block_se_and_vif(diffs, BLOCK_SIZES)
+        for row in fixed:
+            dep_rows.append({
+                "pair": label, "unit": "fixed_block", "block_size": row["block_size"],
+                "num_blocks": row["num_blocks"], "se": row["se"],
+                "vif": row["vif"], "n_eff": row["n_eff"],
+            })
+        ax_vif.plot(BLOCK_SIZES, [r["vif"] for r in fixed], "s-", color=color, label=label)
+        passage_se = bootstrap_ses[tok, a, b]
+        vif = (passage_se / fixed[0]["se"]) ** 2
+        mean_size = len(diffs) / n_blocks
+        dep_rows.append({
+            "pair": label, "unit": "passage", "block_size": mean_size, "num_blocks": n_blocks,
+            "se": passage_se, "vif": vif, "n_eff": len(diffs) / vif,
+        })
+        ax_vif.scatter(mean_size, vif, marker="D", s=55, color=color, edgecolor="black",
+                       label=f"{tok.title()} passage")
     save_csv(OUT_DIR / "autocorrelation.csv", acf_rows)
     save_csv(OUT_DIR / "token_dependence.csv", dep_rows)
-    ax1.axhline(0.0, color="black", ls="--", lw=1.0)
-    ax1.set_xticks([1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20])
-    ax1.set(xlabel="Lag k (tokens)", ylabel=r"Autocorrelation $\hat{\rho}_k$ of $\delta_t$", title="Loss-Difference Autocorrelation Across Lags")
-    ax1.grid(alpha=0.25)
-    ax1.legend(fontsize=8)
-    ax2.scatter([], [], marker="D", s=55, color="white", edgecolor="black", linewidths=0.9, label="Passage blocks (mean length)")
-    ax2.axhline(1.0, color="black", ls="--", lw=1.0, label="i.i.d. baseline (VIF = 1)")
-    ax2.set(xscale="log", xlabel="Block size M (tokens, log scale)", ylabel=r"Variance Inflation Factor $(\mathrm{SE}_M / \mathrm{SE}_1)^2$", title="Block-Size SE Inflation vs. Naive Token SE")
-    ax2.grid(alpha=0.25, which="both")
-    ax2.legend(fontsize=7.8, loc="upper left")
+    ax_acf.axhline(0, color="gray", lw=1)
+    ax_acf.set(xticks=lags, xlabel="Lag (targets)", ylabel="Loss-difference autocorrelation")
+    ax_vif.axhline(1, color="gray", ls="--", label="Independent-token reference")
+    ax_vif.set(xscale="log", xlabel="Block size (mean size for passages)", ylabel="VIF")
+    for ax in (ax_acf, ax_vif):
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8)
     save_fig(fig, OUT_DIR / "token_dependence.png")
 
-    # 4. Statistical power curves and required block counts (alpha=0.05 vs. Bonferroni alpha/12).
-    power_specs = [
-        ("char_ens_vs_tri", pair_lookup[("char", "ensemble", "trigram")]["doc_sd_diff"], "Char: Ensemble vs. Trigram"),
-        ("word_ens_vs_bi", pair_lookup[("word", "ensemble", "bigram")]["doc_sd_diff"], "Word: Ensemble vs. Bigram"),
-    ]
     req_rows = []
-    fig, axes = plt.subplots(1, 2, figsize=(12.0, 4.9))
-    n_grid = np.linspace(10, 1000, 200)
-    palette = ["tab:blue", "tab:green", "tab:orange", "tab:red"]
-    for ax, (sc, sd, title) in zip(axes, power_specs):
-        for delta, color in zip(POWER_EFFECTS, palette):
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5))
+    n_grid = range(2, 801)
+    scenarios = ("char_ens_vs_tri", "word_ens_vs_bi")
+    for ax, (tok, a, b), scenario in zip(axes, DEPENDENCE_SPECS, scenarios):
+        sd = doc_sds[tok, a, b]
+        for delta, color in zip(POWER_EFFECTS, ("tab:blue", "tab:green", "tab:orange")):
             req_rows.append({
-                "scenario": sc, "sd_diff": round(sd, 6), "effect_nats": delta, "cohen_d": round(delta / sd, 4),
-                "req_blocks_unadj": required_blocks_for_power(delta, sd, 0.80, ALPHA),
-                "req_blocks_bonf": required_blocks_for_power(delta, sd, 0.80, bonf_alpha),
-                "power_at_test_unadj": round(paired_test_power(delta, sd, n_blocks, ALPHA), 4),
-                "power_at_test_bonf": round(paired_test_power(delta, sd, n_blocks, bonf_alpha), 4),
+                "scenario": scenario, "sd_diff": sd, "effect_nats": delta, "cohen_d": delta / sd,
+                "req_blocks_unadj": required_blocks_for_power(delta, sd, TARGET_POWER, ALPHA),
+                "req_blocks_bonf": required_blocks_for_power(delta, sd, TARGET_POWER, bonf_alpha),
+                "power_at_test_unadj": paired_test_power(delta, sd, n_blocks, ALPHA),
+                "power_at_test_bonf": paired_test_power(delta, sd, n_blocks, bonf_alpha),
             })
-            ax.plot(n_grid, [paired_test_power(delta, sd, n, ALPHA) for n in n_grid], color=color, lw=1.8, label=rf"$\delta = {delta}$ nats")
-            ax.plot(n_grid, [paired_test_power(delta, sd, n, bonf_alpha) for n in n_grid], color=color, lw=1.3, ls="--", alpha=0.8)
-        ax.axhline(0.80, color="gray", ls=":", lw=1.1, label="80% target power")
-        ax.axvline(n_blocks, color="black", ls="-.", lw=1.0, alpha=0.65, label=f"Test set (B = {n_blocks})")
-        ax.plot([], [], "k-", lw=1.6, label=rf"$\alpha = {ALPHA}$ (solid)")
-        ax.plot([], [], "k--", lw=1.3, label=rf"Bonferroni $\alpha/{n_family}$ (dashed)")
-        ax.set(xlim=(0, 1020), ylim=(-0.02, 1.05), xlabel="Number of paired blocks B", ylabel="Statistical power", title=f"{title} (sd = {sd:.3f})")
-        ax.grid(alpha=0.25)
+            power = [paired_test_power(delta, sd, n, ALPHA) for n in n_grid]
+            bonf_power = [paired_test_power(delta, sd, n, bonf_alpha) for n in n_grid]
+            ax.plot(n_grid, power, color=color, label=f"{delta} nats, α")
+            ax.plot(n_grid, bonf_power, "--", color=color, label=f"{delta} nats, α/{n_family}")
+        ax.axhline(TARGET_POWER, color="gray", ls=":", label=f"{TARGET_POWER:.0%} power")
+        ax.axvline(n_blocks, color="black", ls="-.", label=f"Test set: {n_blocks}")
+        ax.set(xlim=(0, 800), ylim=(0, 1.02), xlabel="Number of paired passages", ylabel="Power",
+               title=f"{tok.title()} {a.title()} − {b.title()} (Doc SD = {sd:.3f})")
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.18))
     save_csv(OUT_DIR / "required_blocks.csv", req_rows)
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=4, fontsize=8.3, frameon=True)
-    save_fig(fig, OUT_DIR / "power_curves.png", rect=(0.0, 0.0, 1.0, 0.87))
+    save_fig(fig, OUT_DIR / "power_curves.png")
 
-    # 5. McNemar's test: synthetic Markov H0 / indep H1, plus real test (1/passage vs. naive all-token).
-    synth_regimes = [("markov_h0", 0.15, 0.15, r) for r in MARKOV_RHOS] + [("indep_h1", 0.18, 0.12, 0.0)]
     rng_mc = np.random.default_rng(SEED + 3)
     synth_rows = []
-    for regime, p10, p01, rho in synth_regimes:
-        chi2s = []
-        rej_c = 0
-        rej_e = 0
+    regimes = [("markov_h0", 0.15, 0.15, rho) for rho in MARKOV_RHOS]
+    regimes.append(("indep_h1", 0.18, 0.12, 0.0))
+    for regime, p10, p01, rho in regimes:
+        stats = []
         for _ in range(SYNTH_TRIALS):
-            a_sim, b_sim = simulate_markov_pairs(SYNTH_N, 0.35, p10, p01, rho, rng_mc)
-            res = mcnemar_test(a_sim, b_sim, continuity=True)
-            chi2s.append(res["chi2"])
-            rej_c += int(res["p_chi2"] < ALPHA)
-            rej_e += int(res["p_exact"] < ALPHA)
-        synth_rows.append({"regime": regime, "n_units": SYNTH_N, "p10": p10, "p01": p01, "rho": rho, "trials": SYNTH_TRIALS,
-                           "mean_chi2": round(float(np.mean(chi2s)), 3), "reject_rate_chi2": round(rej_c / SYNTH_TRIALS, 4),
-                           "reject_rate_exact": round(rej_e / SYNTH_TRIALS, 4)})
+            a, b = simulate_markov_pairs(SYNTH_N, 0.35, p10, p01, rho, rng_mc)
+            stats.append(mcnemar_test(a, b))
+        synth_rows.append({
+            "regime": regime, "n_units": SYNTH_N, "p10": p10, "p01": p01, "rho": rho,
+            "trials": SYNTH_TRIALS, "mean_chi2": float(np.mean([r["chi2"] for r in stats])),
+            "reject_rate_chi2": np.mean([r["p_chi2"] < ALPHA for r in stats]).item(),
+            "reject_rate_exact": np.mean([r["p_exact"] < ALPHA for r in stats]).item(),
+        })
     save_csv(OUT_DIR / "mcnemar_synthetic.csv", synth_rows)
 
-    rng_pos = np.random.default_rng(SEED + 4)
-    indep_hits = {}
-    all_hits = {}
-    for tok in ("char", "word"):
-        te = [p for p in splits[tok]["test"] if p]
-        lengths = [len(p) + 1 for p in te]
-        positions = [int(rng_pos.integers(0, ln)) for ln in lengths]
-        split_idx = np.cumsum(lengths)[:-1]
-        for name, off in (("bigram", 1), ("trigram", 2), ("ensemble", 3)):
-            _, hits = collect_top1_predictions(models[(tok, name)], te, include_eos=True, seed=SEED + off)
-            all_hits[(tok, name)] = hits.astype(bool)
-            indep_hits[(tok, name)] = np.array([bool(h[pos]) for h, pos in zip(np.split(hits, split_idx), positions)], dtype=bool)
     real_rows = []
-    for tok, m_a, m_b in MCNEMAR_PAIRS:
-        ri = mcnemar_test(indep_hits[(tok, m_a)], indep_hits[(tok, m_b)], continuity=True)
-        ra = mcnemar_test(all_hits[(tok, m_a)], all_hits[(tok, m_b)], continuity=True)
-        n_ind = len(indep_hits[(tok, m_a)])
-        n_all = len(all_hits[(tok, m_a)])
+    for tok, a, b in MCNEMAR_PAIRS:
+        result = mcnemar_test(sampled_hits[tok, a], sampled_hits[tok, b])
         real_rows.append({
-            "tokenizer": tok, "model_a": m_a, "model_b": m_b, "indep_n": n_ind,
-            "indep_n10": ri["n10"], "indep_n01": ri["n01"], "indep_chi2": round(ri["chi2"], 4),
-            "indep_p_chi2": ri["p_chi2"], "indep_p_exact": ri["p_exact"], "naive_n": n_all,
-            "n_ratio": round(n_all / n_ind, 2), "naive_n10": ra["n10"], "naive_n01": ra["n01"],
-            "naive_chi2": round(ra["chi2"], 4), "naive_p_chi2": ra["p_chi2"],
+            "tokenizer": tok, "model_a": a, "model_b": b, "n_passages": len(sampled_hits[tok, a]),
+            "n10": result["n10"], "n01": result["n01"], "chi2": result["chi2"],
+            "p_chi2": result["p_chi2"], "p_exact": result["p_exact"],
         })
     save_csv(OUT_DIR / "mcnemar_real.csv", real_rows)
 
-    z_crit = NormalDist().inv_cdf(1.0 - ALPHA / 2.0)
-    chi2_crit = z_crit ** 2
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, 4.5))
     h0 = [r for r in synth_rows if r["regime"] == "markov_h0"]
     rhos = [r["rho"] for r in h0]
-    ax1.plot(rhos, [r["reject_rate_chi2"] for r in h0], "o-", color="tab:red", lw=2.0, label=r"Naive McNemar ($\chi^2$)")
-    ax1.plot(rhos, [math.erfc(z_crit / math.sqrt(2.0 * (1.0 + r) / (1.0 - r))) for r in rhos], "k:", lw=1.5, label=r"Theory: $(1+\rho)/(1-\rho)$ inflation")
-    ax1.axhline(ALPHA, color="tab:blue", ls="--", lw=1.2, label=rf"Nominal $\alpha = {ALPHA}$")
-    ax1.set(xlabel=r"Markov persistence $\rho$ (under true $H_0: p_{10}=p_{01}=0.15$)", ylabel="False-positive rejection rate", ylim=(0.0, 0.62), title=f"McNemar Type-I Error Under Token Dependence (n={SYNTH_N})")
-    ax1.grid(alpha=0.25)
-    ax1.legend(fontsize=8)
-    x = np.arange(len(real_rows))
-    w = 0.34
-    ax2.bar(x - w / 2, [max(r["indep_chi2"], 0.25) for r in real_rows], w, color="tab:green", label=rf"Valid: 1 tok/passage McNemar $\chi^2$ (n={n_blocks})")
-    ax2.bar(x + w / 2, [max(r["naive_chi2"], 0.25) for r in real_rows], w, color="tab:red", alpha=0.85, label=r"Invalid: All-token McNemar $\chi^2$")
-    ax2.axhline(chi2_crit, color="black", ls="--", lw=1.0, label=rf"$\chi^2_{{1,{1 - ALPHA:.2f}}} = {chi2_crit:.2f}$")
-    ax2.set(yscale="log", ylim=(0.2, 2e4), xticks=x, ylabel=r"McNemar $\chi^2$ statistic (log scale)", title="Real Test Set: Independent vs. Naive All-Token McNemar")
-    ax2.set_xticklabels([f"{r['tokenizer'].title()}\n{r['model_a']} vs {r['model_b']}" for r in real_rows], fontsize=8.2)
-    ax2.grid(axis="y", alpha=0.25, which="both")
-    ax2.legend(fontsize=7.8, loc="upper right")
+    rho_grid = np.linspace(0, max(rhos), 200)
+    # The null score has lag-k correlation rho**k, whose infinite sum gives this factor.
+    inflation = (1 + rho_grid) / (1 - rho_grid)
+    z_crit = NormalDist().inv_cdf(1 - ALPHA / 2)
+    reject_theory = [math.erfc(z_crit / math.sqrt(2 * v)) for v in inflation]
+    fig, (ax_reject, ax_chi2) = plt.subplots(1, 2, figsize=(11, 4))
+    ax_reject.plot(rhos, [r["reject_rate_chi2"] for r in h0], "o-", label="McNemar rejection")
+    ax_reject.plot(rho_grid, reject_theory, "k:", label="Asymptotic rejection")
+    ax_reject.axhline(ALPHA, color="tab:red", ls="--", label=f"Nominal α = {ALPHA:g}")
+    ax_reject.set(xticks=rhos, xlabel="Markov persistence ρ", ylabel="False-positive rate")
+    ax_chi2.plot(rhos, [r["mean_chi2"] for r in h0], "o-", label="Observed mean χ²")
+    ax_chi2.plot(rho_grid, inflation, "k:", label="Asymptotic (1 + ρ) / (1 − ρ)")
+    ax_chi2.set(xticks=rhos, xlabel="Markov persistence ρ", ylabel="Mean McNemar χ²")
+    for ax in (ax_reject, ax_chi2):
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8)
     save_fig(fig, OUT_DIR / "mcnemar_dependence.png")
 
-    # 6. Save summary JSON and print compact summary tables.
     save_json(OUT_DIR / "summary.json", {
-        "config": {"split": f"Tiny Shakespeare held-out test ({n_blocks} passages; models frozen on train/val)",
-                   "seed": SEED, "alpha": ALPHA, "n_family": n_family, "bonferroni_alpha": bonf_alpha,
-                   "num_boot": NUM_BOOT, "practical_threshold_nats": PRACTICAL_THRESHOLD,
-                   "char_alphas": CHAR_ALPHAS, "word_alphas": WORD_ALPHAS, "em_weights_from_val": em_weights},
-        "headline": {"all_pairs_bonf_significant": all(r["sig_bonf"] for r in pair_rows),
-                     "practically_important_pairs": sum(int(r["practically_important"]) for r in pair_rows),
-                     "passage_vifs": {r["pair"]: r["vif"] for r in dep_rows if r["unit"] == "passage"},
-                     "mcnemar_h0_reject_chi2": {str(r["rho"]): r["reject_rate_chi2"] for r in h0},
-                     "mcnemar_real_summary": [{k: r[k] for k in ("tokenizer", "model_a", "model_b", "indep_n10", "indep_n01", "indep_chi2", "indep_p_exact", "n_ratio", "naive_chi2")} for r in real_rows]},
+        "config": {
+            "split": "Tiny Shakespeare held-out test", "num_passages": n_blocks, "seed": SEED,
+            "alpha": ALPHA, "n_family": n_family, "bonferroni_alpha": bonf_alpha,
+            "num_boot": NUM_BOOT, "practical_threshold_nats": PRACTICAL_THRESHOLD,
+            "char_alphas": CHAR_ALPHAS, "word_alphas": WORD_ALPHAS,
+            "em_weights_from_val": em_weights,
+        },
+        "headline": {
+            "all_pairs_bonf_significant": all(bonf["reject"]),
+            "practically_important_pairs": sum(r["practically_important"] for r in pair_rows),
+            "passage_vifs": {r["pair"]: r["vif"] for r in dep_rows if r["unit"] == "passage"},
+            "mcnemar_h0_reject_chi2": {str(r["rho"]): r["reject_rate_chi2"] for r in h0},
+        },
     })
 
-    print(f"\nHeld-out test ({n_blocks} passages): Tok | Model | TokNLL | DocNLL | PPL | BPB | Top1")
+    print(f"Held-out test ({n_blocks} passages)")
     for r in summary_rows:
-        bpb = f"{r['tok_bpb']:.4f}" if r["tok_bpb"] is not None else "   N/A"
-        print(f"  {r['tokenizer']:<4} {r['model']:<8} {r['tok_nll']:7.4f} {r['doc_nll']:7.4f} {r['tok_ppl']:7.2f} {bpb:>7} {r['tok_top1']:6.4f}")
-    print(f"\nPairwise (K={n_family}): Pair | TokΔ [95% CI] | DocΔ | t | p_bonf | Prac")
+        print(f"  {r['tokenizer']} {r['model']}: Tok NLL {r['tok_nll']:.4f}")
+    print(f"Paired loss differences (K={n_family})")
     for r in pair_rows:
-        p_str = "<1e-300" if r["p_bonf"] == 0.0 else f"{r['p_bonf']:.1e}"
-        print(f"  {r['tokenizer']}:{r['model_a']}-{r['model_b']:<16} {r['tok_diff']:+7.4f} [{r['boot_tok_ci95_lo']:+.4f}, {r['boot_tok_ci95_hi']:+.4f}] {r['doc_diff']:+7.4f} {r['t_stat']:+7.2f} {p_str:>8} {'Yes' if r['practically_important'] else 'No'}")
-    print("\nPassage VIFs:")
+        lo = r["boot_tok_ci95_lo"]
+        hi = r["boot_tok_ci95_hi"]
+        print(f"  {r['tokenizer']} {r['model_a']} − {r['model_b']}: "
+              f"Tok {r['tok_diff']:+.4f} [{lo:+.4f}, {hi:+.4f}], "
+              f"Doc {r['doc_diff']:+.4f}, adjusted p {r['p_bonf']:.2e}")
+    print("Passage VIFs")
     for r in dep_rows:
         if r["unit"] == "passage":
-            print(f"  {r['pair']:<25} mean_M={r['block_size']:6.2f} SE={r['se']:.5f} VIF={r['vif']:.2f} T_eff={r['n_eff']:.0f}")
-    print("\nMcNemar synthetic & real:")
-    for r in synth_rows:
-        print(f"  {r['regime']:<9} rho={r['rho']:.1f} mean_chi2={r['mean_chi2']:5.2f} rej_chi2={r['reject_rate_chi2']:.3f} rej_exact={r['reject_rate_exact']:.3f}")
+            print(f"  {r['pair']}: {r['vif']:.2f}")
+    print("McNemar")
+    for r in h0:
+        print(f"  Markov H0 ρ={r['rho']:.1f}: false-positive rate {r['reject_rate_chi2']:.1%}")
     for r in real_rows:
-        print(f"  {r['tokenizer']}:{r['model_a']}-{r['model_b']:<8} indep={r['indep_n10']}/{r['indep_n01']} chi2={r['indep_chi2']:.2f} (p={r['indep_p_exact']:.2e}) naive_chi2={r['naive_chi2']:.2f}")
+        print(f"  {r['tokenizer']} {r['model_a']} − {r['model_b']}: "
+              f"discordant {r['n10']}/{r['n01']}, exact p {r['p_exact']:.2e}")
 
 
 if __name__ == "__main__":

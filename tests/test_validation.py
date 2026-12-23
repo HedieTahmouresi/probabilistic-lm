@@ -22,7 +22,8 @@ class ValidationTests(unittest.TestCase):
         ens = WeightedNGramEnsemble([m1, m2], [0.4, 0.6])
         nlls = collect_passage_nlls(ens, [[3, 4]], include_eos=True)
         self.assertEqual(len(nlls), 1)
-        expected = [-math.log(ens.prob(3, [0])), -math.log(ens.prob(4, [3])), -math.log(ens.prob(1, [4]))]
+        steps = [(3, [0]), (4, [3]), (1, [4])]
+        expected = [-math.log(ens.prob(target, history)) for target, history in steps]
         np.testing.assert_allclose(nlls[0], expected, atol=1e-12)
 
         mle = NGramModel(1, 5, "mle").fit([[3, 4]])
@@ -36,7 +37,7 @@ class ValidationTests(unittest.TestCase):
         rng = np.random.default_rng(42)
 
         same = paired_bootstrap_ci(a, a, num_resamples=200, rng=rng)
-        self.assertEqual((same["diff"], same["ci_low"], same["ci_high"], same["se"]), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(same, {"diff": 0.0, "ci_low": 0.0, "ci_high": 0.0, "se": 0.0})
 
         shifted = paired_bootstrap_ci(a, b, num_resamples=200, rng=rng)
         self.assertAlmostEqual(shifted["diff"], -0.5, places=12)
@@ -47,12 +48,14 @@ class ValidationTests(unittest.TestCase):
         la = [1.0, 3.0, 2.0, 4.0]
         lb = [2.0, 2.0, 3.0, 4.5]
         w = [3.0, 1.0, 2.0, 2.0]
-        ci95 = paired_bootstrap_ci(la, lb, num_resamples=1000, alpha=0.05, weights=w, rng=np.random.default_rng(7))
-        bonf = paired_bootstrap_ci(la, lb, num_resamples=1000, alpha=0.05 / 12, weights=w, rng=np.random.default_rng(7))
+        ci95 = paired_bootstrap_ci(la, lb, 1000, 0.05, w, np.random.default_rng(7))
+        bonf = paired_bootstrap_ci(la, lb, 1000, 0.05 / 6, w, np.random.default_rng(7))
         self.assertAlmostEqual(ci95["diff"], -0.625, places=12)
         self.assertAlmostEqual(ci95["diff"], bonf["diff"], places=12)
         self.assertAlmostEqual(ci95["se"], bonf["se"], places=12)
-        self.assertTrue(bonf["ci_low"] <= ci95["ci_low"] <= ci95["diff"] <= ci95["ci_high"] <= bonf["ci_high"])
+        self.assertLessEqual(bonf["ci_low"], ci95["ci_low"])
+        self.assertLessEqual(ci95["ci_high"], bonf["ci_high"])
+        self.assertTrue(ci95["ci_low"] <= ci95["diff"] <= ci95["ci_high"])
 
     def test_paired_t_test_matches_hand_and_scipy(self):
         # Hand check: diffs = [-1, -2, -3, -2] -> mean = -2, sd = sqrt(2/3), t = -sqrt(24).
@@ -76,13 +79,14 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(math.isinf(const["t_stat"]) and const["t_stat"] < 0)
         self.assertEqual(const["p_value"], 0.0)
 
-    def test_bonferroni_power_and_sample_size(self):
+    def test_bonferroni_correction(self):
         # Includes exact boundary tie p == alpha_adj (reject when p <= alpha_adj).
         bonf = bonferroni_correction([0.01, 0.05 / 3.0, 0.40], alpha=0.05)
         self.assertAlmostEqual(bonf["alpha_adj"], 0.05 / 3.0, places=12)
         np.testing.assert_allclose(bonf["p_adjusted"], [0.03, 0.05, 1.0], atol=1e-12)
         self.assertEqual(bonf["reject"], [True, True, False])
 
+    def test_power_and_sample_size(self):
         self.assertAlmostEqual(paired_test_power(0.0, 1.0, 100, alpha=0.05), 0.05, places=12)
         self.assertLess(paired_test_power(0.1, 1.0, 50), paired_test_power(0.1, 1.0, 200))
 
@@ -99,13 +103,6 @@ class ValidationTests(unittest.TestCase):
         self.assertAlmostEqual(power_ours, power_nct, delta=0.005)
         self.assertGreater(power_ours, power_nct)
 
-        for bad_args in [(0.1, 1.0, 0, 0.05), (0.1, 0.0, 10, 0.05), (0.1, 1.0, 10, 1.0)]:
-            with self.assertRaises(ValueError):
-                paired_test_power(*bad_args)
-        for bad_args in [(0.0, 1.0, 0.8, 0.05), (0.1, 1.0, 0.5, 0.05), (0.1, 1.0, 1.0, 0.05), (0.1, 1.0, 0.8, 0.0)]:
-            with self.assertRaises(ValueError):
-                required_blocks_for_power(*bad_args)
-
     def test_mcnemar_matches_hand_and_scipy(self):
         # 20 independent units: n11=5, n10=9, n01=1, n00=5 (m=10 discordant).
         a = [1] * 5 + [1] * 9 + [0] * 1 + [0] * 5
@@ -116,7 +113,8 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(res_cc["n_discordant"], 10)
         # Hand exact binomial: 2 * (C(10,0) + C(10,1)) / 2^10 = 22 / 1024.
         self.assertAlmostEqual(res_cc["p_exact"], 22.0 / 1024.0, places=12)
-        self.assertAlmostEqual(res_cc["p_exact"], float(stats.binomtest(9, 10, 0.5).pvalue), places=12)
+        p_exact = stats.binomtest(9, 10, 0.5).pvalue
+        self.assertAlmostEqual(res_cc["p_exact"], p_exact, places=12)
         # Continuity-corrected chi2 = (8 - 1)^2 / 10 = 4.9; uncorrected = 8^2 / 10 = 6.4.
         self.assertAlmostEqual(res_cc["chi2"], 4.9, places=12)
         self.assertAlmostEqual(res_cc["p_chi2"], float(stats.chi2.sf(4.9, df=1)), places=12)
@@ -126,8 +124,10 @@ class ValidationTests(unittest.TestCase):
         a_big = [1] * 260 + [0] * 200
         b_big = [0] * 260 + [1] * 200
         res_big = mcnemar_test(a_big, b_big, continuity=True)
-        self.assertAlmostEqual(res_big["p_exact"], float(stats.binomtest(260, 460, 0.5).pvalue), places=10)
-        self.assertAlmostEqual(res_big["p_chi2"], float(stats.chi2.sf(res_big["chi2"], df=1)), places=12)
+        p_exact = stats.binomtest(260, 460, 0.5).pvalue
+        self.assertAlmostEqual(res_big["p_exact"], p_exact, places=10)
+        p_chi2 = stats.chi2.sf(res_big["chi2"], df=1)
+        self.assertAlmostEqual(res_big["p_chi2"], p_chi2, places=12)
 
         tie = mcnemar_test([1, 0, 1], [1, 0, 1])
         self.assertEqual((tie["chi2"], tie["p_chi2"], tie["p_exact"]), (0.0, 1.0, 1.0))

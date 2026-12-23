@@ -1,11 +1,12 @@
 {
   "config": {
-    "split": "Tiny Shakespeare held-out test (723 passages; models frozen on train/val)",
+    "split": "Tiny Shakespeare held-out test",
+    "num_passages": 723,
     "seed": 42,
     "alpha": 0.05,
-    "n_family": 12,
-    "bonferroni_alpha": 0.004166666666666667,
-    "num_boot": 10000,
+    "n_family": 6,
+    "bonferroni_alpha": 0.008333333333333333,
+    "num_boot": 5000,
     "practical_threshold_nats": 0.05,
     "char_alphas": {
       "1": 1e-05,
@@ -32,63 +33,16 @@
   },
   "headline": {
     "all_pairs_bonf_significant": true,
-    "practically_important_pairs": 11,
+    "practically_important_pairs": 5,
     "passage_vifs": {
-      "Char: Ensemble - Trigram": 3.1749,
-      "Char: Trigram - Bigram": 1.9003,
-      "Word: Ensemble - Bigram": 1.5807
+      "Char Ensemble \u2212 Trigram": 3.14300059025715,
+      "Word Ensemble \u2212 Bigram": 1.5270609860324191
     },
     "mcnemar_h0_reject_chi2": {
       "0.0": 0.054,
       "0.3": 0.128,
       "0.6": 0.298,
       "0.8": 0.48
-    },
-    "mcnemar_real_summary": [
-      {
-        "tokenizer": "char",
-        "model_a": "ensemble",
-        "model_b": "trigram",
-        "indep_n10": 2,
-        "indep_n01": 0,
-        "indep_chi2": 0.5,
-        "indep_p_exact": 0.5,
-        "n_ratio": 114.98,
-        "naive_chi2": 17.7316
-      },
-      {
-        "tokenizer": "char",
-        "model_a": "trigram",
-        "model_b": "bigram",
-        "indep_n10": 109,
-        "indep_n01": 28,
-        "indep_chi2": 46.7153,
-        "indep_p_exact": 1.744918725829411e-12,
-        "n_ratio": 114.98,
-        "naive_chi2": 5521.5878
-      },
-      {
-        "tokenizer": "word",
-        "model_a": "ensemble",
-        "model_b": "bigram",
-        "indep_n10": 24,
-        "indep_n01": 6,
-        "indep_chi2": 9.6333,
-        "indep_p_exact": 0.0014309063553810176,
-        "n_ratio": 48.09,
-        "naive_chi2": 479.522
-      },
-      {
-        "tokenizer": "word",
-        "model_a": "ensemble",
-        "model_b": "trigram",
-        "indep_n10": 85,
-        "indep_n01": 13,
-        "indep_chi2": 51.4388,
-        "indep_p_exact": 3.9846743192352626e-14,
-        "n_ratio": 48.09,
-        "naive_chi2": 839.1827
-      }
-    ]
+    }
   }
 }

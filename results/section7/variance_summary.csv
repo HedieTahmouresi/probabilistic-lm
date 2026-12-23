@@ -1,5 +1,0 @@
-tokenizer,split,target_token,num_tokens,mean_p,mean_total_var,mean_within_var,mean_between_var,between_share
-char,val,e,105524,0.08127,0.056033,0.055756,0.000277,0.004944
-char,gutenberg,e,731253,0.090562,0.062187,0.061869,0.000318,0.005112
-word,val,the,43946,0.011079,0.010687,0.010489,0.000199,0.018579
-word,gutenberg,the,284011,0.012301,0.011867,0.011661,0.000206,0.017389

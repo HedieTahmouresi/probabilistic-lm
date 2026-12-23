@@ -4,7 +4,7 @@
 
 ### Data Split and Tokenization
 
-I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages on blank lines (`\n\n`), keeping each trailing blank line attached to its passage so joining the passages recovers the raw file byte for byte. Download commands and SHA-256 checksums for Tiny Shakespeare and the Section 7 Project Gutenberg book are in `README.md`. Before building any vocabulary, I split the 7,222 passages sequentially into 80% train, 10% validation, and 10% test:
+I split Tiny Shakespeare (`data/raw/tiny-shakespeare.txt`, `karpathy/char-rnn` commit `370cbcd`) into passages at runs of two or more newlines, keeping the separators with their passages so joining the passages recovers the raw file byte for byte. Download commands and SHA-256 checksums for Tiny Shakespeare and the Section 7 Project Gutenberg book are in `README.md`. Before building any vocabulary, I split the 7,222 passages sequentially into 80% train, 10% validation, and 10% test:
 
 | Split | Passages | Characters | Share of corpus |
 | --- | ---: | ---: | ---: |
@@ -220,7 +220,7 @@ Because context rows do not couple in the loss, the full $V^2 \times V^2$ Hessia
 
 $$H^{(i)} = \frac{\partial^2 \mathcal{L}}{\partial W_{i,:}^2} = \frac{c_i}{N}\big(\operatorname{diag}(p_i) - p_i p_i^\top\big)$$
 
-Before computing eigenvalues, I expected every block to be positive semidefinite (making $\mathcal{L}$ convex), to have one zero eigenvalue from Softmax shift-invariance ($H^{(i)}\mathbf{1} = 0$), and to scale in curvature with the row frequency $c_i / N$. Since $\lambda_{\max}(\operatorname{diag}(p) - pp^\top) \le \frac{1}{2}$ (reached at a 50/50 split between two tokens), each block obeys $\lambda_{\max}(H^{(i)}) \le \frac{c_i}{2N}$. That gives a global GD stability cap $\eta < 2/\lambda_{\max} = \frac{4N}{\max_i c_i}$ of 26.38 for characters ($\max c_i/N = 0.1516$) and 10.87 for capped words ($\max c_i/N = 0.3680$).
+Before computing eigenvalues, I expected every block to be positive semidefinite (making $\mathcal{L}$ convex), to have one zero eigenvalue from Softmax shift-invariance ($H^{(i)}\mathbf{1} = 0$), and to scale in curvature with the row frequency $c_i / N$. Since $\lambda_{\max}(\operatorname{diag}(p) - pp^\top) \le \frac{1}{2}$ (reached at a 50/50 split between two tokens), each block obeys $\lambda_{\max}(H^{(i)}) \le \frac{c_i}{2N}$. The bound gives a sufficient global step-size limit $\eta < \frac{4N}{\max_i c_i}$ of 26.38 for characters ($\max c_i/N = 0.1516$) and 10.87 for capped words ($\max c_i/N = 0.3680$).
 
 On a random $V = 5$ toy model (25 × 25 Hessian), $\lambda_{\min} = -8.67 \times 10^{-18}$ (zero up to floating-point rounding), $\lambda_{\max} = 0.0641$, and 5 eigenvalues are zero (one per row). Inspecting three character rows after 1,000 GD steps shows how extreme the curvature spread becomes on real text:
 
@@ -261,7 +261,7 @@ One odd pattern jumped out in the word runs: validation NLL is 0.15–0.21 nats 
 
 At $\varepsilon = 0$, any pair with $C_{i,j} = 0$ creates a strictly positive gradient $c_i P_W(j \mid i) / N > 0$ that pushes $W_{i,j} \to -\infty$. Exact MLE is therefore only a limit point with infinite logits; after any finite number of gradient steps, $\exp(W_{i,j}) > 0$ guarantees strictly positive probabilities everywhere. I expected finite-step GD to track MLE closely on frequent contexts while avoiding MLE's infinite validation NLL on unseen transitions.
 
-| Tokenizer | MLE train NLL | GD train NLL | Gap | MLE val zero rate | GD val NLL | Mean prob on zero pairs | Min prob on zero pairs | Max $|W_{i,j}|$ |
+| Tokenizer | MLE train NLL | GD train NLL | Gap | MLE val zero rate | GD val NLL | Mean prob on zero pairs | Min prob on zero pairs | Max $\lvert W_{i,j}\rvert$ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Character | 2.4458 | 2.4823 | 0.0365 | 0.14% | 2.5150 | 4.22e-3 | 1.81e-4 | 8.01 |
 | Word (cap 1,000) | 2.5391 | 3.8237 | 1.2846 | 0.38% | 3.6120 | 9.70e-4 | 2.45e-5 | 10.53 |
@@ -294,11 +294,11 @@ I assumed smaller $T$ would sharpen rows toward one-hot predictions (entropy $\t
 
 ### Label Smoothing
 
-With $\varepsilon > 0$, the target distribution shifts to $(1 - \varepsilon)\hat{P}_{\text{MLE}} + \frac{\varepsilon}{V} \ge \frac{\varepsilon}{V}$, giving a finite unique optimum (up to row-wise constant shifts) so logits can no longer diverge to $\pm\infty$. I expected label smoothing to cap $\max |W_{i,j}|$ and raise the probability floor, while nudging unsmoothed validation NLL slightly upward if a simple bigram isn't overfitting.
+With $\varepsilon > 0$, the target distribution shifts to $(1 - \varepsilon)\hat{P}_{\text{MLE}} + \frac{\varepsilon}{V} \ge \frac{\varepsilon}{V}$, giving a finite unique optimum (up to row-wise constant shifts) on observed rows. Every target has positive mass there, so the optimum can be represented with finite relative logits. I expected label smoothing to cap $\max |W_{i,j}|$ and raise the probability floor, while nudging unsmoothed validation NLL slightly upward if a simple bigram isn't overfitting.
 
 Retraining both models with the same GD budgets across $\varepsilon \in \{0.0, 0.01, 0.05, 0.1, 0.2\}$:
 
-| Tokenizer | $\varepsilon$ | Smoothed train loss | Unsmoothed train NLL | Unsmoothed val NLL | Val PPL | Max $|W_{i,j}|$ | Min prob (seen rows) |
+| Tokenizer | $\varepsilon$ | Smoothed train loss | Unsmoothed train NLL | Unsmoothed val NLL | Val PPL | Max $\lvert W_{i,j}\rvert$ | Min prob (seen rows) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Character | 0.00 | 2.4823 | 2.4823 | 2.5150 | 12.37 | 8.01 | 1.81e-4 |
 | Character | 0.01 | 2.5217 | 2.4852 | 2.5174 | 12.40 | 7.67 | 2.92e-4 |
@@ -434,7 +434,7 @@ Instead, neither Greedy nor Beam terminates early even once (0% `<EOS>`), while 
 
 ### Metric Definitions
 
-I implemented the evaluation metrics in `src/probabilistic_lm/evaluation.py` and the Teacher Forcing vs. Autoregressive rollout diagnostics in `src/probabilistic_lm/context_shift.py`. All measurements use the validation split only (722 passages, 104,802 UTF-8 bytes) so the 723-passage test split stays untouched for Sections 7–8. A `make_prob_fn(model)` wrapper converts `NGramModel` (where `<BOS>` has probability 0), `SoftmaxBigramModel` (whose $V \times V$ rows leave a tiny positive mass on `<BOS>`), and custom callables into length-$V$ probability vectors $p_t$.
+I implemented the evaluation metrics in `src/probabilistic_lm/evaluation.py` and the Teacher Forcing vs. Autoregressive rollout diagnostics in `src/probabilistic_lm/context_shift.py`. All measurements use the validation split (722 passages, 104,802 UTF-8 bytes). The 723 test passages are reserved for Section 8. A `make_prob_fn(model)` wrapper converts `NGramModel` (where `<BOS>` has probability 0), `SoftmaxBigramModel` (whose $V \times V$ rows leave a tiny positive mass on `<BOS>`), and custom callables into length-$V$ probability vectors $p_t$.
 
 At each predicted step $(h_t, y_t)$ (with `<BOS>` left-padding and `<EOS>` appended), I compute:
 - **NLL (nats):** $-\frac{1}{N}\sum_{t=1}^N \ln p_t(y_t)$, **Cross-Entropy (bits/tok):** $H = \text{NLL}/\ln 2$, and **Perplexity:** $\text{PPL} = e^{\text{NLL}} = 2^H$.
@@ -527,99 +527,99 @@ Two subtle details are worth keeping separate when reading these curves. First, 
 
 ### Monte Carlo Setup
 
-All Monte Carlo estimators, Importance Sampling helpers, and stochastic gradient checks live in `src/probabilistic_lm/monte_carlo.py`, with unit tests cross-checked against hand calculations and `scipy.stats` in `tests/test_monte_carlo.py`. To keep `test` untouched while staying consistent with earlier sections, I reused two training-fitted models from Tiny Shakespeare:
-- **Sequence probability and Importance Sampling:** the Section 2/4/5 character trigram Bayesian model ($\alpha = 0.1$, $V = 68$) continuing Section 4's prompt `"ROMEO:\n"`. For any target sequence $w_{1:L}$, the exact probability is $p^* = \prod_{t=1}^{L} P(w_t \mid \text{prompt}, w_{<t})$.
-- **Exact vs. stochastic gradients:** the Section 3 character `SoftmaxBigramModel` ($V = 68$, 4,624 parameters) trained for 300 GD steps (`lr = 15.0`) on the first 50 training passages ($N = 8{,}544$ bigram pairs). Evaluating at a mid-training checkpoint avoids the degenerate $W = 0$ initialization, where every row is uniform $1/V$, every pair has the same gradient norm $\sqrt{1 - 1/V}$, and gradient-norm Importance Sampling collapses to uniform sampling.
+All Monte Carlo estimators, Importance Sampling helpers, and stochastic gradient checks live in `src/probabilistic_lm/monte_carlo.py`, with unit tests cross-checked against hand calculations and `scipy.stats` in `tests/test_monte_carlo.py`. To keep the test split untouched while staying consistent with earlier sections, I reused two training-fitted models from Tiny Shakespeare with reproducible RNG streams derived from `SEED = 42`.
 
-Every stochastic experiment uses reproducible RNG streams derived from `SEED = 42`.
+For sequence probability estimation and Importance Sampling, I used the Section 2 character trigram Bayesian model ($\alpha = 0.1$, $V = 68$) continuing Section 4's prompt `"ROMEO:\n"`. For any target sequence $w_{1:L}$, the exact probability is $p^* = \prod_{t=1}^{L} P(w_t \mid \text{prompt}, w_{<t})$.
+
+For exact vs. stochastic gradients, I used the Section 3 character `SoftmaxBigramModel` ($V = 68$, 4,624 parameters) trained for 300 GD steps (`lr = 15.0`) on the first 50 training passages ($N = 8{,}544$ bigram pairs). Evaluating at a mid-training checkpoint avoids the degenerate $W = 0$ initialization, where every row is uniform $1/V$, every pair has the same gradient norm $\sqrt{1 - 1/V}$, and gradient-norm Importance Sampling collapses to uniform sampling.
 
 ### Law of Large Numbers, CLT, Bias, and Variance
 
-I estimated $p^* = P(\text{"Th"} \mid \text{"ROMEO:\textbackslash n"}) = 0.087277$ across $N \in \{10, 100, 1000, 10000\}$ over 500 independent trials per sample size. Each draw gives $I_m = \mathbf{1}[s^{(m)} = \text{"Th"}] \sim \text{Bernoulli}(p^*)$ and sample mean $\hat{p}_N = \frac{1}{N}\sum_{m=1}^N I_m$.
+I estimated $p^* = P(\text{"Th"} \mid \text{"ROMEO:\textbackslash n"}) = 0.087277$ across $N \in \{10, 100, 1000, 10000\}$ over 500 independent trials per sample size. Each draw produces $I_m = \mathbf{1}[s^{(m)} = \text{"Th"}] \sim \text{Bernoulli}(p^*)$ and sample mean $\hat{p}_N = \frac{1}{N}\sum_{m=1}^N I_m$.
 
-In theory, $\hat{p}_N$ is unbiased ($\mathbb{E}[\hat{p}_N] - p^* = 0$), its variance shrinks as $p^*(1-p^*)/N$ (RMSE slope $-0.50$ on a log-log plot), and $Z_N = (\hat{p}_N - p^*) / \sqrt{p^*(1-p^*)/N}$ converges in distribution to $\mathcal{N}(0, 1)$. At $N = 10$, however, $Np^* = 0.87$ is tiny, so I expected heavy discreteness, right skew, frequent zero estimates, and poor Wald 95% confidence-interval coverage until $N \ge 100$.
+In theory, $\hat{p}_N$ is unbiased ($\mathbb{E}[\hat{p}_N] - p^* = 0$), its variance decays as $p^*(1-p^*)/N$ (RMSE slope $-0.50$ on a log-log plot), and $Z_N = (\hat{p}_N - p^*) / \sqrt{p^*(1-p^*)/N}$ converges in distribution to $\mathcal{N}(0, 1)$. At $N = 10$, however, $Np^* = 0.87$ is small, so I expected heavy discreteness, visible right skew, and frequent zero estimates until $N \ge 100$.
 
-| $N$ | Single trial $\hat{p}_N$ | Mean (500 trials) | Bias | Emp. var | Theory var | Emp. RMSE | Theory SE | Zero-hit rate | Wald 95% CI cov. | Skew |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 0.0000 | 0.08620 | −0.00108 | 7.93e-3 | 7.97e-3 | 0.08894 | 0.08925 | 39.8% | 59.0% | +1.02 |
-| 100 | 0.0500 | 0.08810 | +0.00082 | 8.31e-4 | 7.97e-4 | 0.02880 | 0.02822 | 0.0% | 94.8% | +0.31 |
-| 1,000 | 0.0750 | 0.08741 | +0.00013 | 8.90e-5 | 7.97e-5 | 0.00942 | 0.00893 | 0.0% | 93.6% | +0.14 |
-| 10,000 | 0.0914 | 0.08744 | +0.00016 | 8.52e-6 | 7.97e-6 | 0.00292 | 0.00282 | 0.0% | 95.2% | −0.02 |
+| $N$ | Single trial $\hat{p}_N$ | Mean (500 trials) | Bias | Emp. var | Theory var | Emp. RMSE | Theory SE | Zero-hit rate |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.0000 | 0.08620 | −0.00108 | 7.93e-3 | 7.97e-3 | 0.08894 | 0.08925 | 39.8% |
+| 100 | 0.0500 | 0.08810 | +0.00082 | 8.31e-4 | 7.97e-4 | 0.02880 | 0.02822 | 0.0% |
+| 1,000 | 0.0750 | 0.08741 | +0.00013 | 8.90e-5 | 7.97e-5 | 0.00942 | 0.00893 | 0.0% |
+| 10,000 | 0.0914 | 0.08744 | +0.00016 | 8.52e-6 | 7.97e-6 | 0.00292 | 0.00282 | 0.0% |
 
 ![LLN convergence trajectories and log-log Monte Carlo RMSE scaling](results/section6/lln_convergence.png)
 
+The shaded band is a normal approximation at each sample size. Its coverage is unreliable at small $N$ and does not apply to the whole path at once.
+
 ![Standardized sampling distributions vs. standard normal across N](results/section6/clt_histograms.png)
 
-Across all four sample sizes, bias stays near zero, empirical variance drops by roughly 10× per decade, and the log-log RMSE slope is −0.494 against the theoretical −0.500. At $N = 10$, 39.8% of trials hit zero (skew +1.02) and break the normal approximation. Whenever $\hat{p}_N = 0$, the plug-in standard error $\sqrt{\hat{p}_N(1-\hat{p}_N)/N}$ collapses to 0. That shrinks the Wald 95% interval to $[0, 0]$ and pulls coverage down to 59.0%. By $N = 100$–$10{,}000$, zero-hit trials disappear, skewness settles near −0.02, and coverage stays near 95%. For pass@k or rare-event LM evaluation, $O(1/\sqrt{N})$ convergence means halving error takes 4× as many rollouts, and naive normal intervals under-cover whenever expected hits $Np^*$ are small.
+Across all four sample sizes, bias stays close to zero, empirical variance drops by roughly 10× per decade, and the log-log RMSE slope is −0.494 against the theoretical −0.500. The small gap between empirical and theoretical variance at each $N$ reflects finite-trial sampling noise across 500 repeats. At $N = 10$, 39.8% of trials hit zero, leaving a coarse, right-skewed histogram that deviates sharply from $\mathcal{N}(0, 1)$. Once $N$ reaches 100 to 10,000, zero-hit trials vanish and the standardized histogram aligns closely with the standard normal curve. For pass@k and rollout-based LM evaluation, $O(1/\sqrt{N})$ convergence means cutting estimation error in half requires 4× as many samples, and normal approximations break down whenever expected hits $Np^*$ are near or below 1.
 
 ### Importance Sampling for Rare Sequence Probabilities
 
-To test Importance Sampling where naive Monte Carlo struggles, I targeted a rarer 3-character continuation from the same prompt: $p^* = P(\text{"Not"} \mid \text{"ROMEO:\textbackslash n"}) = 0.007730$. Drawing $s^{(m)} \sim q$ with importance weight $w(s) = p(s)/q(s)$ gives the unbiased estimator $\hat{\mu}_{\text{IS}} = \frac{1}{N}\sum_{m=1}^N w_m f_m$ and Kish effective sample size $\text{ESS} = (\sum_m w_m)^2 / \sum_m w_m^2$. For an indicator $f(s) = \mathbf{1}[s = w^*]$, the exact IS variance is:
+To test Importance Sampling where naive Monte Carlo struggles, I targeted a rarer 3-character continuation from the same prompt: $p^* = P(\text{"Not"} \mid \text{"ROMEO:\textbackslash n"}) = 0.007730$. Drawing $s^{(m)} \sim q$ with importance weight $w(s) = p(s)/q(s)$ gives the unbiased estimator $\hat{\mu}_{\text{IS}} = \frac{1}{N}\sum_{m=1}^N w_m f_m$. For an indicator $f(s) = \mathbf{1}[s = w^*]$, the exact IS variance is:
 
 $$\text{Var}_q(\hat{\mu}_{\text{IS}}) = \frac{(p^*)^2}{N}\left(\frac{1}{q(w^*)} - 1\right)$$
 
-I compared three proposals over 200 trials at each $N \in \{10, 100, 1000, 10000\}$: Naive MC ($q = p$, $q^* = 0.007730$), a tilted mixture proposal $q_t = 0.6\,p_t + 0.4\,\mathbf{1}[w = w_t^*]$ ($q^* = 0.189496$, 24.5× more target hits, weights bounded by $0.6^{-3} = 4.63$), and a mismatched temperature proposal ($T = 1.8$, which flattens probabilities so $q^* = 0.002951$). I expected the tilted mixture to cut variance by more than an order of magnitude (the closed-form ratio is 30.0×) and the mismatched temperature proposal to inflate variance above Naive MC.
+I compared three proposals over 200 trials at each $N \in \{10, 100, 1000, 10000\}$: Naive MC ($q = p$, $q^* = 0.007730$), a tilted mixture proposal $q_t = 0.6\,p_t + 0.4\,\mathbf{1}[w = w_t^*]$ ($q^* = 0.189496$, 24.5× more target hits, weights bounded by $0.6^{-3} = 4.63$), and a mismatched temperature proposal ($T = 1.8$, which flattens next-token probabilities so $q^* = 0.002951$). By the closed-form variance equation, Tilted IS should cut variance by 30.0× relative to Naive MC while Mismatched $T = 1.8$ should inflate variance by 2.63×.
 
-| Proposal | $N$ | IS mean | IS RMSE | Theory SE | Zero-hit rate | ESS / $N$ | Max weight |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Naive MC ($q = p$) | 10 | 0.00500 | 0.02612 | 0.02770 | 96.0% | 1.000 | 1.00 |
-| Naive MC ($q = p$) | 100 | 0.00700 | 0.00828 | 0.00876 | 48.5% | 1.000 | 1.00 |
-| Naive MC ($q = p$) | 1,000 | 0.00731 | 0.00255 | 0.00277 | 0.0% | 1.000 | 1.00 |
-| Naive MC ($q = p$) | 10,000 | 0.00775 | 0.00090 | 0.00088 | 0.0% | 1.000 | 1.00 |
-| Tilted IS ($\lambda = 0.4$) | 10 | 0.00781 | **0.00479** | 0.00506 | 10.0% | 0.300 | 4.07 |
-| Tilted IS ($\lambda = 0.4$) | 100 | 0.00773 | **0.00163** | 0.00160 | 0.0% | 0.268 | 4.63 |
-| Tilted IS ($\lambda = 0.4$) | 1,000 | 0.00771 | **0.00053** | 0.00051 | 0.0% | 0.267 | 4.63 |
-| Tilted IS ($\lambda = 0.4$) | 10,000 | 0.00776 | **0.00018** | 0.00016 | 0.0% | 0.267 | 4.63 |
-| Mismatched ($T = 1.8$) | 10 | 0.01048 | 0.05140 | 0.04493 | 96.0% | 0.430 | 3.28 |
-| Mismatched ($T = 1.8$) | 100 | 0.00747 | 0.01420 | 0.01421 | 75.5% | 0.413 | 4.89 |
-| Mismatched ($T = 1.8$) | 1,000 | 0.00752 | 0.00437 | 0.00449 | 4.5% | 0.411 | 5.28 |
-| Mismatched ($T = 1.8$) | 10,000 | 0.00783 | 0.00142 | 0.00142 | 0.0% | 0.410 | 5.28 |
+| Proposal | $N$ | IS mean | IS RMSE | Theory SE | Zero-hit rate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Naive MC ($q = p$) | 10 | 0.00500 | 0.02612 | 0.02769 | 96.0% |
+| Naive MC ($q = p$) | 100 | 0.00700 | 0.00828 | 0.00876 | 48.5% |
+| Naive MC ($q = p$) | 1,000 | 0.00730 | 0.00255 | 0.00277 | 0.0% |
+| Naive MC ($q = p$) | 10,000 | 0.00775 | 0.00090 | 0.00088 | 0.0% |
+| Tilted IS ($\lambda = 0.4$) | 10 | 0.00781 | **0.00479** | 0.00506 | 10.0% |
+| Tilted IS ($\lambda = 0.4$) | 100 | 0.00773 | **0.00163** | 0.00160 | 0.0% |
+| Tilted IS ($\lambda = 0.4$) | 1,000 | 0.00771 | **0.00053** | 0.00051 | 0.0% |
+| Tilted IS ($\lambda = 0.4$) | 10,000 | 0.00776 | **0.00018** | 0.00016 | 0.0% |
+| Mismatched ($T = 1.8$) | 10 | 0.01048 | 0.05140 | 0.04493 | 96.0% |
+| Mismatched ($T = 1.8$) | 100 | 0.00746 | 0.01420 | 0.01421 | 75.5% |
+| Mismatched ($T = 1.8$) | 1,000 | 0.00752 | 0.00437 | 0.00449 | 4.5% |
+| Mismatched ($T = 1.8$) | 10,000 | 0.00783 | 0.00142 | 0.00142 | 0.0% |
 
-![Importance Sampling RMSE across N and N=1,000 diagnostics](results/section6/importance_sampling.png)
+![Importance Sampling RMSE across N and N=1,000 estimate distributions](results/section6/importance_sampling.png)
 
-At $N = 10$ and $N = 100$, Naive MC misses `"Not"` on 96.0% and 48.5% of trials. Tilted IS hits `"Not"` on 90% of trials even at $N = 10$ and cuts variance by 23×–26× at $N = 1{,}000$–$10{,}000$ (close to the exact 30.0× factor; 100 tilted draws beat 1,000 naive draws at RMSE 0.00163 vs. 0.00255). Mismatched $T = 1.8$ stays unbiased yet inflates variance by 3.0× at $N = 1{,}000$ because flattening the distribution sends probability away from `"Not"`.
-
-One diagnostic looks counterintuitive at first: Tilted IS has lower `ESS / N` at $N = 1{,}000$ than Mismatched IS (0.267 vs. 0.411), even though its variance is 69× smaller (`2.79e-7` vs. `1.91e-5`). Kish ESS depends only on the global spread of $p(s)/q(s)$ across all sequences and ignores where $f(s)$ is nonzero, whereas a targeted rare-event proposal intentionally moves mass away from $p$ onto $f = 1$. Post-training methods such as PPO, GRPO, and off-policy evaluation face this same importance-ratio tradeoff, where policy mismatch inflates gradient variance and motivates clipping $\pi_\theta / \pi_{\text{old}}$ and constraining KL divergence from the reference policy.
+At $N = 10$ and $N = 100$, Naive MC misses `"Not"` on 96.0% and 48.5% of trials. Tilted IS hits `"Not"` on 90% of trials even at $N = 10$, cuts empirical variance by 23× at $N = 1{,}000$ and 26× at $N = 10{,}000$ (tracking the 30.0× closed-form ratio within 200-trial noise), and reaches better accuracy with 100 draws (RMSE 0.00163) than Naive MC does with 1,000 draws (0.00255). Mismatched $T = 1.8$ stays unbiased on average, as shown by the overlapping histogram centers at $N = 1{,}000$, yet inflates empirical variance by 3.00× at $N = 1{,}000$ and 2.46× at $N = 10{,}000$ (straddling the theoretical 2.63×) because flattening the distribution sends mass away from `"Not"`. Post-training methods such as PPO, GRPO, and off-policy evaluation encounter this exact tradeoff: when a behavior policy drifts away from high-reward or target sequences, importance ratios $\pi_\theta / \pi_{\text{old}}$ inflate estimator variance, which motivates ratio clipping and KL penalties.
 
 ### Exact Full Gradient vs. Mini-Batch Stochastic Estimates
 
-For the 50-passage character `SoftmaxBigramModel` ($N = 8{,}544$ pairs, training loss 2.4057), the exact full gradient $g_{\text{exact}} = \frac{1}{N}\sum_{n=1}^N g_n(W)$ has norm $\|g_{\text{exact}}\|_F = 0.00478$. Each pair $n = (x_n, y_n)$ updates only row $x_n$ by $p_{x_n} - e_{y_n}$, so its squared Frobenius norm equals the multi-class Brier score from Section 5: $\|g_n(W)\|_F^2 = \|p_{x_n} - e_{y_n}\|_2^2$. Under uniform mini-batch sampling of size $B$, the exact expected squared error $\mathbb{E}[\|\hat{g}_B - g_{\text{exact}}\|_F^2]$ is $\sigma^2 / B$ with replacement and $\frac{N - B}{N - 1}\cdot\frac{\sigma^2}{B}$ without replacement, where $\sigma^2 = \frac{1}{N}\sum_n \|g_n\|_F^2 - \|g_{\text{exact}}\|_F^2 = 0.8263$.
+For the 50-passage character `SoftmaxBigramModel` ($N = 8{,}544$ pairs, training loss 2.4057), the exact full gradient $g_{\text{exact}} = \frac{1}{N}\sum_{n=1}^N g_n(W)$ has Frobenius norm $\|g_{\text{exact}}\|_F = 0.00478$. Each pair $n = (x_n, y_n)$ updates only row $x_n$ by $p_{x_n} - e_{y_n}$, so $\|g_n(W)\|_F^2 = \|p_{x_n} - e_{y_n}\|_2^2$. Under uniform mini-batch sampling of size $B$, the exact expected squared error $\mathbb{E}[\|\hat{g}_B - g_{\text{exact}}\|_F^2]$ is $\sigma^2 / B$ with replacement and $\frac{N - B}{N - 1}\cdot\frac{\sigma^2}{B}$ without replacement, where $\sigma^2 = \frac{1}{N}\sum_n \|g_n\|_F^2 - \|g_{\text{exact}}\|_F^2 = 0.8263$.
 
-I swept $B \in \{1, 4, 16, 64, 256, 1024, 4096, 8544\}$ across 300 trials each, expecting exact $1/B$ scaling for $B \ll N$ and a drop to zero at $B = N$ under without-replacement sampling.
+I swept $B \in \{1, 4, 16, 64, 256, 1024, 4096, 8544\}$ across 300 trials each, expecting exact $1/B$ scaling for $B \ll N$ and a drop to zero at $B = N$ under without-replacement sampling because of the finite-population correction $\frac{N - B}{N - 1}$.
 
-| Batch size $B$ | With repl. MSE | With repl. theory | With repl. cos sim | Without repl. MSE | Without repl. theory | Without repl. cos sim |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.83879 | 0.82633 | 0.0060 | 0.82932 | 0.82633 | 0.0063 |
-| 4 | 0.20363 | 0.20658 | 0.0095 | 0.20923 | 0.20651 | 0.0101 |
-| 16 | 0.05162 | 0.05165 | 0.0211 | 0.05208 | 0.05156 | 0.0214 |
-| 64 | 0.01301 | 0.01291 | 0.0421 | 0.01288 | 0.01282 | 0.0419 |
-| 256 | 0.00322 | 0.00323 | 0.0849 | 0.00311 | 0.00313 | 0.0854 |
-| 1,024 | 0.000811 | 0.000807 | 0.1667 | 0.000714 | 0.000710 | 0.1775 |
-| 4,096 | 0.000200 | 0.000202 | 0.3211 | 0.000105 | 0.000105 | 0.4242 |
-| 8,544 ($N$) | 0.000096 | 0.000097 | 0.4398 | **0.000000** | **0.000000** | **1.0000** |
+| Batch size $B$ | With repl. MSE | With repl. theory | Without repl. MSE | Without repl. theory |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.83879 | 0.82633 | 0.82932 | 0.82633 |
+| 4 | 0.20363 | 0.20658 | 0.20923 | 0.20651 |
+| 16 | 0.05162 | 0.05165 | 0.05208 | 0.05156 |
+| 64 | 0.01301 | 0.01291 | 0.01288 | 0.01282 |
+| 256 | 0.00322 | 0.00323 | 0.00311 | 0.00313 |
+| 1,024 | 0.000811 | 0.000807 | 0.000714 | 0.000710 |
+| 4,096 | 0.000200 | 0.000202 | 0.000105 | 0.000105 |
+| 8,544 ($N$) | 0.000096 | 0.000097 | **0.000000** | **0.000000** |
 
 ![Exact vs. mini-batch gradient variance and non-uniform gradient estimation](results/section6/gradient_variance.png)
 
-Every empirical MSE tracks its theoretical curve within Monte Carlo noise. Both modes sit together through $B = 256$. Without-replacement pulls ahead at $B = 1{,}024$ (12% lower MSE) and $B = 4{,}096$ (48% lower), then hits exact `0.000000` MSE (`cos = 1.0000`) at $B = N$ while with-replacement keeps `9.6e-5` error from duplicate draws (`cos = 0.440`). Even at $B = 64$, the average mini-batch gradient has cosine similarity of only 0.042 with $g_{\text{exact}}$. After 300 GD steps, $\|g_{\text{exact}}\|_F = 0.00478$ is tiny next to a single-example gradient norm of about 0.91, so the signal-to-noise ratio is near $0.00478 / \sqrt{0.0129} \approx 0.042$. SGD still descends because zero-mean noise cancels across steps while the expectation accumulates along $-g_{\text{exact}}$. That is why LM training pairs shuffled without-replacement epochs with large batches and momentum or Adam.
+Every empirical MSE matches its theoretical curve within 300-trial sampling noise. Both sampling modes stay nearly identical through $B = 256$. Without-replacement pulls ahead at $B = 1{,}024$ (12% lower MSE) and $B = 4{,}096$ (48% lower), then reaches zero MSE to numerical precision at $B = N$ while with-replacement retains 9.6e-5 error from duplicate draws. Even at $B = 64$, the gradient noise standard deviation ($\sqrt{0.0129} \approx 0.114$) is roughly 24× larger than $\|g_{\text{exact}}\|_F = 0.00478$, because after 300 GD steps the mean gradient is small compared to per-example gradient norms (mean 0.890). At a fixed checkpoint, the expected mini-batch update points along $-g_{\text{exact}}$. The large noise at $B = 64$ means an individual step can still raise the loss. Larger batches reduce that noise, and shuffling without replacement reduces it further when a batch covers a substantial share of the data.
 
 ### Non-Uniform Gradient Estimation
 
-Under a non-uniform sampling distribution $q = (q_1, \dots, q_N)$, drawing $i_b \sim q$ and weighting each example by $1/(N q_{i_b})$ gives an unbiased gradient estimator $\hat{g}_{\text{IS}} = \frac{1}{B}\sum_{b=1}^B \frac{1}{N q_{i_b}} g_{i_b}(W)$ with exact variance:
+Under a non-uniform sampling distribution $q = (q_1, \dots, q_N)$, drawing $i_b \sim q$ and weighting each example by $1/(N q_{i_b})$ produces an unbiased gradient estimator $\hat{g}_{\text{IS}} = \frac{1}{B}\sum_{b=1}^B \frac{1}{N q_{i_b}} g_{i_b}(W)$ with exact variance:
 
 $$\mathbb{E}\big[\|\hat{g}_{\text{IS}} - g_{\text{exact}}\|_F^2\big] = \frac{1}{B}\left(\frac{1}{N^2}\sum_{n=1}^{N}\frac{\|g_n\|_F^2}{q_n} - \|g_{\text{exact}}\|_F^2\right)$$
 
-By Cauchy–Schwarz, $q_n^* \propto \|g_n\|_F$ minimizes this variance, while omitting the $1/(N q_n)$ weight targets $\sum_n q_n g_n(W) \neq g_{\text{exact}}$ instead of the true gradient. I compared four schemes across $B \in \{16, 64, 256, 1024, 4096\}$ (300 trials each): Uniform ($q_n = 1/N$), Optimal IS ($q_n^* \propto \|g_n\|_F$ with $1/(N q_n)$), Biased non-uniform (same $q_n^*$ without $1/(N q_n)$), and Mismatched IS ($q_n \propto 1/\|g_n\|_F^2$, oversampling easy bigrams with IS weights). I expected Optimal IS to beat Uniform at every batch size (initially guessing a larger gain before checking the norm spread), Mismatched IS to remain unbiased with inflated variance, and Biased non-uniform to hit a constant error floor once its fixed squared bias ($0.000174$, or bias norm $0.01318$) overtook $O(1/B)$ variance.
+By Cauchy–Schwarz, $q_n^* \propto \|g_n\|_F$ minimizes this variance, while omitting the $1/(N q_n)$ weight estimates $\sum_n q_n g_n(W) \neq g_{\text{exact}}$ instead of the true gradient. I compared four schemes across $B \in \{16, 64, 256, 1024, 4096\}$ (300 trials each): Uniform ($q_n = 1/N$), Optimal IS ($q_n^* \propto \|g_n\|_F$ with $1/(N q_n)$), Biased non-uniform (same $q_n^*$ without $1/(N q_n)$), and Mismatched IS ($q_n \propto 1/\|g_n\|_F^2$, oversampling easy bigrams with IS weights). I expected Optimal IS to beat Uniform at every batch size, Mismatched IS to remain unbiased with roughly double the variance, and Biased non-uniform to level off once its fixed squared bias (0.000174, or bias norm 0.01318) overtook $O(1/B)$ variance.
 
-| Scheme | $B = 64$ MSE (Theory) | $B = 1{,}024$ MSE (Theory) | $B = 4{,}096$ MSE (Theory) | $B = 4{,}096$ $\|\bar{g} - g\|_F$ | $B = 4{,}096$ cos sim |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Uniform ($q = 1/N$) | 0.01300 (0.01291) | 0.000803 (0.000807) | 0.000202 (0.000202) | 0.00084 | 0.320 |
-| Optimal IS ($q \propto \|g_n\|$) | **0.01237** (0.01237) | **0.000772** (0.000773) | **0.000194** (0.000193) | 0.00086 | **0.327** |
-| Biased non-unif (no $1/Nq$) | 0.01413 (0.01395) | 0.001027 (0.001035) | 0.000389 (0.000389) | **0.01324** | 0.251 |
-| Mismatched IS ($q \propto 1/\|g_n\|^2$) | 0.02654 (0.02666) | 0.001664 (0.001666) | 0.000412 (0.000417) | 0.00119 | 0.230 |
+| Scheme | $B = 64$ MSE (Theory) | $B = 1{,}024$ MSE (Theory) | $B = 4{,}096$ MSE (Theory) | $B = 4{,}096$ $\lVert\bar{g} - g\rVert_F$ |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform ($q = 1/N$) | 0.01300 (0.01291) | 0.000803 (0.000807) | 0.000202 (0.000202) | 0.00084 |
+| Optimal IS ($q \propto \lVert g_n\rVert_F$) | **0.01237** (0.01237) | **0.000772** (0.000773) | **0.000194** (0.000193) | 0.00086 |
+| Biased non-unif (no $1/Nq$) | 0.01413 (0.01395) | 0.001027 (0.001035) | 0.000389 (0.000389) | **0.01324** |
+| Mismatched IS ($q \propto 1/\lVert g_n\rVert_F^2$) | 0.02654 (0.02666) | 0.001664 (0.001666) | 0.000412 (0.000417) | 0.00119 |
 
-Empirical MSE matches theory across all four schemes. For the three unbiased schemes, the trial-mean error $\|\bar{g} - g_{\text{exact}}\|_F$ shrinks steadily toward zero as $B$ grows (down to `0.00084`–`0.00119` at $B = 4{,}096$), while Mismatched IS roughly doubles variance (2.06×). Biased non-uniform stays pinned near $\|\bar{g} - g_{\text{exact}}\|_F \approx 0.0132$ (`0.01507` at $B = 64$, `0.01321` at $B = 1{,}024$, `0.01324` at $B = 4{,}096$, matching $\sqrt{0.0001738} = 0.01318$). By $B = 4{,}096$, that squared bias accounts for 45% of its MSE and makes it nearly twice as bad as Uniform (`0.000389` vs. `0.000202`).
+Empirical MSE matches theory across all four schemes. For the three unbiased schemes, the trial-mean error $\|\bar{g} - g_{\text{exact}}\|_F$ shrinks steadily toward zero as $B$ grows (down to 0.00084–0.00119 at $B = 4{,}096$), while Mismatched IS inflates variance by 2.06×. Biased non-uniform stays pinned near $\|\bar{g} - g_{\text{exact}}\|_F \approx 0.0132$ (0.01507 at $B = 64$, 0.01320 at $B = 1{,}024$, and 0.01324 at $B = 4{,}096$, matching $\sqrt{0.0001738} = 0.01318$). By $B = 4{,}096$, that squared bias accounts for 45% of its MSE and makes it nearly twice as bad as Uniform (0.000389 vs. 0.000202).
 
-Optimal IS reduces variance by only 4.2% here (`0.7920` vs. `0.8263` single-sample variance), much smaller than the 23× gain on rare-sequence IS. Because $\|g_{\text{exact}}\|_F^2 = 2.3\text{e-}5$ is tiny, the variance ratio between Uniform and Optimal IS reduces to $1 + \text{CV}(\|g_n\|_F)^2$. On a character bigram with ~2.4 nats of irreducible uncertainty, per-example gradient norms stay clustered around their mean (`min = 0.091`, `mean = 0.890`, `max = 1.310`, `CV = 0.208`), giving $1 + 0.208^2 = 1.043$. In overparameterized neural LMs where easy examples drop toward $\|g_n\| \approx 0$ ($\text{CV} \gg 1$), gradient-norm importance sampling pays off much more. Whenever a training pipeline oversamples rare domains or hard tokens, reweighting by $1/(N q_i)$ (or explicitly accepting the shifted objective) is required to avoid drifting toward a biased optimum.
+Optimal IS reduces variance by only 4.2% here (0.7920 vs. 0.8263 single-sample variance), much smaller than the 23×–26× gain on rare-sequence IS. Because $\|g_{\text{exact}}\|_F^2 = 2.3\text{e-}5$ is tiny, the variance ratio between Uniform and Optimal IS reduces to $1 + \text{CV}(\|g_n\|_F)^2$. At this checkpoint, the training loss was 2.4057 nats and the per-example gradient norms had a CV of 0.208 (min 0.091, mean 0.890, max 1.310), giving $1 + 0.208^2 = 1.043$. A model with more variable per-example gradient norms can gain more from gradient-norm importance sampling. Whenever a training pipeline oversamples rare domains or hard tokens, reweighting by $1/(N q_i)$ (or explicitly accepting the shifted objective) is required to avoid drifting toward a biased optimum.
 
 *Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec06_monte_carlo.py` (outputs in `results/section6/`).
 
@@ -627,257 +627,198 @@ Optimal IS reduces variance by only 4.2% here (`0.7920` vs. `0.8263` single-samp
 
 ## 7. Ensemble Modeling, Calibration, and Distribution Shift
 
-### Setup and Split Discipline
+I fitted the same Bayesian unigram, bigram, and trigram models as in Sections 2 and 5 on the Tiny Shakespeare training split. The training vocabularies have 68 character IDs and 12,897 word IDs. I tuned one set of mixture weights per tokenizer on 722 Shakespeare validation passages and froze those weights before evaluating Jane Austen’s *Pride and Prejudice*. Removing the Gutenberg header and footer left 2,509 passages and 737,944 UTF-8 bytes. I encoded both corpora with the Shakespeare training vocabularies and reserved the Shakespeare test split for Section 8. I used the observed prefix for each prediction and included `<EOS>` among the targets. That gives 105,524 character and 43,946 word targets on validation, compared with 731,253 character and 284,011 word targets on Gutenberg.
 
-All ensemble, variance, calibration, and accept/reject routines live in `src/probabilistic_lm/ensemble.py`, with hand-checked and SciPy-verified tests (`scipy.optimize.minimize`) in `tests/test_ensemble.py`.
+### Weighted ensemble and validation tuning
 
-I built character and word ensembles from the same Tiny Shakespeare `train` Bayesian n-grams used in Sections 2 and 5 (`CHAR_ALPHAS = {1: 1e-5, 2: 0.5, 3: 0.1}`, $V = 68$; `WORD_ALPHAS = {1: 2.0, 2: 0.001, 3: 0.001}`, $V = 12{,}897$). Simplex weights were tuned strictly on Tiny Shakespeare `validation` (722 passages; 105,524 character targets and 43,946 word targets including `<EOS>`), while `test` stayed untouched until Section 8. For out-of-domain evaluation, I loaded Jane Austen's *Pride and Prejudice* from Project Gutenberg (`data/raw/pride-and-prejudice.txt`, stripped of Gutenberg header/footer boilerplate via `load_gutenberg_text`, yielding 2,509 passages and 737,944 UTF-8 bytes; 731,253 character targets and 284,011 word targets) and encoded it with Shakespeare's training vocabularies.
+With $p_{tm}=P_m(x_t\mid h_t)$ for model order $m$ and observed history $h_t$, the ensemble assigns the target probability $\sum_m w_m p_{tm}$, where $w_m\ge0$ and $\sum_m w_m=1$. The validation objective $-T^{-1}\sum_t\ln(\sum_m w_m p_{tm})$ is convex in the weights because the negative log is convex and its argument is linear in $w$. I started with equal weights and used EM. Each iteration gives model $m$ a share of the probability assigned to the observed target, then averages that share over the validation targets.
 
-### Weighted Ensemble and Validation Weight Tuning
+$$r_{tm}=\frac{w_m p_{tm}}{\sum_jw_jp_{tj}},\qquad w_m^{\mathrm{new}}=\frac{1}{T}\sum_t r_{tm}.$$
 
-A step-level linear mixture combines Unigram, Bigram, and Trigram distributions with simplex weights $w = (w_1, w_2, w_3)$ ($w_m \ge 0$, $\sum_m w_m = 1$):
+I expected a small gain from mixing character orders. The character trigram misses only 0.14% of validation contexts, so the bigram has relatively few chances to rescue it. On the word side, I expected the lower orders to carry more weight because 9.39% of trigram contexts are unseen. The learned weights bear out that contrast. All NLLs in this table are in nats per token.
 
-$$P_{\text{step}}(x_t \mid h_t) = \sum_{m=1}^{3} w_m \, P_m(x_t \mid h_t)$$
+| Tokenizer | EM weights $(w_1,w_2,w_3)$ | EM | Equal | Unigram | Bigram | Trigram |
+| --- | --- | --- | --- | --- | --- | --- |
+| Char | (0.000, 0.038, 0.962) | 2.0194 | 2.3291 | 3.3341 | 2.4861 | 2.0272 |
+| Word | (0.140, 0.453, 0.407) | 3.6327 | 3.6814 | 4.6088 | 4.1688 | 4.5877 |
 
-Because $-\frac{1}{T}\sum_{t=1}^T \ln(\sum_m w_m P_m(x_t \mid h_t))$ is convex in $w$, standard Expectation–Maximization updates converge from a uniform start to the exact global optimum on validation:
+![Validation NLL by model and validation-tuned EM weights](results/section7/ensemble_weights.png)
 
-$$w_m^{(k+1)} = \frac{1}{T} \sum_{t=1}^{T} \frac{w_m^{(k)} P_m(x_t \mid h_t)}{\sum_{j=1}^{3} w_j^{(k)} P_j(x_t \mid h_t)}$$
+The best standalone character model is only 0.0078 nats behind the mixture. A uniform mixture gives the unigram a third of the probability mass and does substantially worse. For words, the bigram has the largest weight and the trigram still gets 40.7%, even though its standalone validation loss is close to the unigram’s. The mixture improves by 0.5361 nats over the bigram. A model can contribute useful conditional predictions on some histories even when its average loss is higher. Since EM sees the validation targets during fitting, I use the validation loss to describe interpolation and the frozen Gutenberg scores to examine transfer. Interpolating language models lets the strongly predictive contexts of a higher-order model contribute alongside the broader coverage of lower orders.
 
-I expected the character ensemble to place nearly all weight on the trigram (character 2-grams are dense, with only 0.14% unseen contexts on validation) and improve only slightly over standalone Trigram. On words, where 9.4% of validation trigram contexts are unseen, I expected EM to spread weight across all three orders and cut NLL sharply.
+### Within-model and between-model variance
 
-| Tokenizer | EM weights $(w_1, w_2, w_3)$ | Val NLL (EM) | Equal $(1/3)$ | Unigram | Bigram | Trigram |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Char | (0.000, 0.038, 0.962) | **2.0194** | 2.3291 | 3.3341 | 2.4861 | 2.0272 |
-| Word | (0.140, 0.453, 0.407) | **3.6327** | 3.6814 | 4.6088 | 4.1688 | 4.5877 |
+Fix a history and define $X=\mathbf 1[x_t=v]$. I used `e` for characters and `the` for words. Draw the component index $M$ with probabilities $w_m$. If $p_m=P_m(X=1\mid h)$, then $E[X\mid M=m]=p_m$ and $\operatorname{Var}(X\mid M=m)=p_m(1-p_m)$. The law of total expectation gives $\bar p=\sum_m w_m p_m$. Applying the law of total variance to the same indicator gives
 
-![Validation NLL contour over the ensemble weight simplex](results/section7/ensemble_weights.png)
+$$\bar p(1-\bar p)=\underbrace{\sum_m w_m p_m(1-p_m)}_{\text{within model}}+\underbrace{\sum_m w_m(p_m-\bar p)^2}_{\text{between models}}.$$
 
-Both tokenizers behave as expected. On characters, EM puts 96.2% weight on the trigram, 3.8% on the bigram, and 0.0% on the unigram, edging out standalone Trigram by 0.0078 nats (2.0194 vs. 2.0272). Equal weights (1/3, 1/3, 1/3) hurt validation NLL by 0.31 nats because unigram mass dilutes sharp trigram predictions. On words, EM balances all three orders (0.140, 0.453, 0.407) and cuts validation NLL by 0.536 nats below Bigram (4.1688 to 3.6327; perplexity drops from 64.63 to 37.81) and by 0.955 nats below Trigram (4.5877). This is the classic Jelinek–Mercer interpolation effect in statistical NLP: mixing n-gram orders cushions sparse high-order models without discarding their sharp predictions on frequent phrases.
+I expected the within-model term to dominate ordinary contexts and the between-model share to rise when the orders assign very different probabilities. If all orders agree on $p_m$, the between-model term is zero even when each order is uncertain. The figure gives the share of each stacked bar attributed to between-model disagreement. I also averaged the two terms over positions in each corpus, then divided mean between-model variance by mean total variance. Averaging a share at each position would give equal influence to contexts with tiny total variance and contexts where the indicator itself varies a great deal. The ratio of corpus averages answers how much of the total conditional variance across positions comes from the model draw.
 
-### Law of Total Expectation and Law of Total Variance
+![Within-model and between-model variance for `e` and `the`](results/section7/total_variance.png)
 
-For a target token $v^*$ at context $h$, define the indicator $X = \mathbf{1}[x_t = v^*]$. Treating the model index $M \in \{1, 2, 3\}$ as a latent variable with $P(M = m) = w_m$ and $p_m = P_m(X = 1 \mid h) = \mathbb{E}[X \mid M = m]$, the Law of Total Expectation gives $\mathbb{E}[X] = \sum_{m=1}^3 w_m p_m = \bar{p}$, and the Law of Total Variance splits the Bernoulli variance $\text{Var}(X) = \bar{p}(1-\bar{p})$ into within-model (aleatoric) and between-model (epistemic) pieces:
+The clearest example is `xz`. The character trigram has never seen that context and gives `e` its uniform fallback probability, $1/67$. The bigram gives `e` probability 0.748 after `z`. That gap makes the between-model share 48.0%, even with only 3.8% of the mixture weight on the bigram. After `th`, the two weighted orders give more similar predictions and the share is 0.2%. Averaged across full corpora, the share is around 0.5% for `e` on both splits and about 1.9% on validation and 1.7% on Gutenberg for `the`. The extreme `xz` example shows what disagreement can reveal at an individual prediction. The corpus averages show why I would also keep the ordinary next-token uncertainty when using model disagreement as a diagnostic.
 
-$$\bar{p}(1 - \bar{p}) = \underbrace{\sum_{m=1}^{3} w_m \, p_m(1 - p_m)}_{\mathbb{E}[\text{Var}(X \mid M)]} \;+\; \underbrace{\sum_{m=1}^{3} w_m (p_m - \bar{p})^2}_{\text{Var}(\mathbb{E}[X \mid M])}$$
+### Choosing an order per passage or per token
 
-I evaluated $X = \mathbf{1}[x_t = \text{"e"}]$ on four strictly 2-character contexts and $X = \mathbf{1}[x_t = \text{"the"}]$ on four 2-token word contexts, plus corpus-wide averages over Shakespeare validation and *Pride and Prejudice*. I expected within-model uncertainty to dominate routine contexts where models agree, while between-model variance should jump whenever a higher-order context contradicts lower orders or falls back to the uniform Dirichlet prior.
+Holding the order fixed means drawing $M$ once per passage. Step-level mixing draws an order independently with the same weights at each position. Their passage probabilities are
 
-| Tokenizer & token | Context | Case | $p_1$ | $p_2$ | $p_3$ | $\bar{p}$ | Total Var | Within Var | Between Var | Between share |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char `'e'` | `'th'` | seen common | 0.0848 | 0.3539 | 0.4626 | 0.4585 | 0.2483 | 0.2478 | 0.0004 | 0.2% |
-| Char `'e'` | `'qu'` | disagreement | 0.0848 | 0.0413 | 0.5098 | 0.4919 | 0.2499 | 0.2419 | 0.0080 | 3.2% |
-| Char `'e'` | `'t '` | seen low-prob | 0.0848 | 0.0134 | 0.0122 | 0.0123 | 0.0121 | 0.0121 | 0.0000 | 0.0% |
-| Char `'e'` | `'xz'` | unseen trigram | 0.0848 | 0.7481 | 0.0149 | 0.0428 | 0.0410 | 0.0213 | 0.0197 | **48.0%** |
-| Word `'the'` | `'of '` | seen common | 0.0113 | 0.0323 | 0.0899 | 0.0528 | 0.0500 | 0.0490 | 0.0010 | 2.0% |
-| Word `'the'` | `'in '` | seen common | 0.0113 | 0.0323 | 0.1522 | 0.0782 | 0.0721 | 0.0683 | 0.0038 | 5.3% |
-| Word `'the'` | `'ROMEO:'` | seen low-prob | 0.0113 | 0.0000 | 0.0000 | 0.0016 | 0.0016 | 0.0016 | 0.0000 | 1.0% |
-| Word `'the'` | `'Pride '` | OOD unseen | 0.0113 | 0.0323 | 0.0001 | 0.0163 | 0.0160 | 0.0158 | 0.0002 | 1.4% |
+$$P_{\mathrm{seq}}(x_{1:L})=\sum_m w_m\prod_{t=1}^L p_{tm},\qquad P_{\mathrm{step}}(x_{1:L})=\prod_{t=1}^L\sum_m w_m p_{tm}.$$
 
-![Within-model vs. between-model indicator variance on concrete character and word contexts](results/section7/total_variance.png)
+With a single target the expressions coincide. For a longer passage, one very small component probability can spoil the product for that component. I expected step-level mixing to have lower corpus loss, especially on words, because a word trigram can handle a familiar phrase well and then need help from lower orders just a few positions later. I computed the sequence mixture with log-sum-exp. With $\ell_m=\sum_t\ln p_{tm}$, the posterior after seeing the passage is $P(M=m\mid x)=\exp(\ln w_m+\ell_m-\ln P_{\mathrm{seq}}(x))$.
 
-Every row satisfies $\text{Within} + \text{Between} = \text{Total}$ exactly. After `'qu'`, `'e'` rarely follows `'u'` alone ($p_2 = 0.041$) yet follows `'qu'` half the time ($p_3 = 0.510$), so between-model variance jumps 19× above `'th'`. On the unseen character trigram `'xz'`, Bigram predicts `'e'` after `'z'` with probability 0.748 (from *citizen*, *seize*) while Trigram falls back to uniform $1/67 = 0.015$. Even with $w_2 = 0.038$, 48.0% of total variance comes from between-model disagreement. Averaged across full corpora (`variance_summary.csv`), between-model share stays small: 0.5% for char `'e'` on both validation (0.00028 / 0.05603) and Gutenberg (0.00032 / 0.06219), and 1.9% (0.00020 / 0.01069) vs. 1.7% (0.00021 / 0.01187) for word `'the'`. Intrinsic next-token ambiguity $p(1-p)$ dominates typical positions, while epistemic disagreement spikes locally on rare or mismatched contexts. Deep-ensemble uncertainty detectors in neural NLP track this same disagreement signal.
+| Tokenizer and split | Best single | Sequence | Step | Mean posterior (uni, bi, tri) | Mean max posterior | Step wins (passages) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Char · Val | 2.0272 | 2.0267 | 2.0194 | (0.000, 0.015, 0.985) | 0.997 | 51.4% |
+| Char · Gutenberg | 2.2565 | 2.2535 | 2.2481 | (0.007, 0.049, 0.943) | 0.998 | 77.8% |
+| Word · Val | 4.1688 | 4.0978 | 3.6327 | (0.135, 0.701, 0.164) | 0.970 | 93.5% |
+| Word · Gutenberg | 4.8008 | 4.8055 | 4.3422 | (0.836, 0.152, 0.012) | 0.970 | 99.0% |
 
-### Sequence-Level vs. Step-Level Model Selection
+![Corpus loss and distribution of per-passage loss differences](results/section7/step_vs_sequence.png)
 
-Choosing one model for an entire passage $x_{1:L}$ gives the sequence-level mixture $P_{\text{seq}}(x_{1:L}) = \sum_{m=1}^3 w_m \prod_{t=1}^L P_m(x_t \mid x_{<t})$, whereas choosing a model independently at each token gives $P_{\text{step}}(x_{1:L}) = \prod_{t=1}^L \sum_{m=1}^3 w_m P_m(x_t \mid x_{<t})$. For $L = 1$, both coincide. On multi-token passages, $\ln P_{\text{seq}}(x_{1:L}) \approx \max_m (\ln w_m + \ln P_m(x_{1:L}))$: the sequence posterior $P(M = m \mid x_{1:L})$ concentrates on whichever single model scores best globally on that passage and cannot back off on isolated rare contexts. I expected step-level selection to beat sequence-level selection on both tokenizers, with a much wider gap on sparse word passages and on *Pride and Prejudice*.
+On word validation, the step mixture gains 0.4651 nats per token over the sequence mixture. The Gutenberg gap is 0.4632 nats. The sequence posterior puts 83.6% mean mass on the unigram on Gutenberg, while the step mixture can still borrow probability from context models on familiar strings. The NLL columns are in nats per token, and the two posterior columns average across passages. The step-wins column counts passages with lower step loss. On character validation, the step mixture wins 51.4% of passages despite a lower corpus loss. When one order dominates throughout a passage, the sequence mixture can pay its weight penalty $-\ln w_m$ once and then benefit from that order’s predictions across the passage. The word histogram plots the difference in nats per target for each passage, with positive values favoring the step mixture. That comparison keeps long passages from filling the plot merely because they contain more opportunities for a gain. The corpus loss still weights those passages by their target counts. This is the reason to consider the time scale at which model expertise changes when choosing how to combine language models.
 
-| Tokenizer & split | Best single | Seq mixture | Step mixture | Per-doc oracle | Mean posterior $(M_1, M_2, M_3)$ | Mean $\max_m P(M_m \mid x)$ | Step beats Seq (docs) |
-| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| Char · Val | 2.0272 | 2.0267 | **2.0194** | 2.0261 | (0.00, 0.01, 0.99) | 0.997 | 51.4% |
-| Char · Gutenberg | 2.2565 | 2.2535 | **2.2481** | 2.2521 | (0.01, 0.05, 0.94) | 0.998 | 77.8% |
-| Word · Val | 4.1688 | 4.0978 | **3.6327** | 4.0824 | (0.14, 0.70, 0.16) | 0.970 | 93.5% |
-| Word · Gutenberg | 4.8008 | 4.8055 | **4.3422** | 4.7900 | (0.84, 0.15, 0.01) | 0.971 | 99.0% |
+### Calibration and the cost of rejecting a prediction
 
-![Step-level vs. sequence-level NLL and per-passage gap by length](results/section7/step_vs_sequence.png)
+I grouped the maximum predicted probability $c_t=\max_v P(v\mid h_t)$ into ten equal-width bins. Within each bin I compared the mean confidence to the observed fraction of correct greedy predictions, including a seeded uniform draw on ties. Expected calibration error is the weighted mean of the absolute bin gaps, $\mathrm{ECE}=\sum_b(|B_b|/T)|\mathrm{acc}(B_b)-\mathrm{conf}(B_b)|$. The accuracy column below uses expected Top-1 credit over ties. That gives a slightly different number from the seeded greedy accuracy used to compute the reliability curves and costs.
 
-The sequence posterior collapses onto a single model per passage: mean $\max_m P(M_m \mid x)$ reaches 0.970–0.998 across all four splits, so the sequence mixture tracks the per-document single-model oracle within 0.001–0.016 nats. On character validation, step-level mixing leads by only 0.0073 nats and wins 51.4% of passages (77.8% on Gutenberg). When one model dominates every token of a passage, the sequence mixture occasionally wins (48.6% of char Val passages and a small tail of short word passages) because it pays the prior penalty $\ln(1/w_{m^*})$ once per passage instead of diluting $P_{m^*}$ at every token. On word passages, however, step-level mixing beats sequence-level selection by 0.465 nats (and beats the per-document oracle by 0.450 nats) on Shakespeare validation (93.5% of passages), and by 0.463 nats (0.448 below oracle) on *Pride and Prejudice* (99.0% of passages). On Gutenberg word text, sequence-level selection collapses onto Unigram on 83.6% of passages (4.8055), while step-level mixing still uses bigram and trigram counts on familiar English phrases (4.3422; perplexity 76.9 vs. 121.6). In modern LMs, token-level routing (Mixture-of-Experts and token-level ensembling) beats document-level routing for the same reason whenever predictability shifts mid-sentence.
+| Tokenizer and split | Model | Mean confidence | Top-1 accuracy | ECE |
+| --- | --- | --- | --- | --- |
+| Char · Val | Trigram | 0.4089 | 0.3898 | 0.0215 |
+| Char · Val | Ensemble | 0.4016 | 0.3901 | 0.0173 |
+| Char · Gutenberg | Trigram | 0.3700 | 0.3503 | 0.0235 |
+| Char · Gutenberg | Ensemble | 0.3639 | 0.3558 | 0.0256 |
+| Word · Val | Trigram | 0.3498 | 0.4141 | 0.0646 |
+| Word · Val | Ensemble | 0.3353 | 0.4453 | 0.1100 |
+| Word · Gutenberg | Trigram | 0.2983 | 0.3529 | 0.0658 |
+| Word · Gutenberg | Ensemble | 0.3013 | 0.4192 | 0.1179 |
 
-### Calibration and Cost-Sensitive Accept/Reject Rules
+I expected mixing to help calibration on validation. This happened for characters, where ECE fell from 0.0215 to 0.0173. The word ensemble improved accuracy and NLL while making confidence worse by this measure. On validation, mean confidence was 0.3353 and expected Top-1 was 0.4453. Mixing a peaked distribution with flatter lower-order predictions can keep the same highest-ranked token and lower its probability. On Gutenberg, the word ensemble’s bin from 0.4 to 0.5 had 76.6% accuracy with mean confidence 0.452. The probability was useful for ranking the token predictions and too low as an estimate of correctness in that bin.
 
-For top-1 calibration, I binned each token's maximum predicted probability $\hat{c}_t = \max_v P(v \mid h_t)$ against single-draw greedy correctness $Y_t = \mathbf{1}[\hat{y}_t = x_t]$ (seeded `42`–`45` for tie-breaking, which accounts for tiny fourth-decimal differences from expected Top-1 accuracy `tok_top1`) across $K = 10$ equal-width bins (`calibration_bins.csv`), and computed $\text{ECE} = \sum_b \frac{|B_b|}{N}|\text{acc}(B_b) - \text{conf}(B_b)|$ and $\text{MCE} = \max_b |\text{acc}(B_b) - \text{conf}(B_b)|$. With error cost $C_{\text{err}} = 1.0$, zero cost for a correct token, and rejection cost $C_{\text{rej}} \in \{0.20, 0.35, 0.50\}$, Chow's Bayes-optimal rule accepts iff $C_{\text{err}}(1 - \hat{c}_t) \le C_{\text{rej}}$, which gives threshold $\tau^* = 1 - C_{\text{rej}} / C_{\text{err}} \in \{0.80, 0.65, 0.50\}$. I compared $\tau^*$ against the empirical best threshold $\hat{\tau}$ on a 0.01 grid. I expected ensembling to improve validation calibration, Gutenberg shift to worsen calibration, and $\tau^*$ to match $\hat{\tau}$ whenever reliability hugs the diagonal.
+Gutenberg produced errors in both directions for the character ensemble. In the confidence bin from 0.8 to 0.9, the mean prediction was 0.844 and accuracy was 63.8%. In the lowest bin, from 0.0 up to 0.1, mean confidence was only 0.029 and accuracy reached 27.5%. A uniform unseen-trigram distribution leaves all targets tied. The 3.8% bigram weight can break those ties in favor of a likely next character while moving little total mass to the winner. That mechanism can produce useful predictions at low confidence. The bin pools several histories, so its accuracy alone does not identify how many of its correct predictions came from resolving those ties.
 
-| Tokenizer & split | Model | Mean conf | Greedy acc | Conf − Acc | ECE | MCE |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Char · Val | Trigram | 0.4089 | 0.3898 | +0.0192 | 0.0215 | 0.0525 |
-| Char · Val | Ensemble | 0.4016 | 0.3901 | +0.0115 | **0.0173** | **0.0385** |
-| Char · Gutenberg | Trigram | 0.3700 | 0.3503 | +0.0197 | 0.0235 | 0.2038 |
-| Char · Gutenberg | Ensemble | 0.3639 | 0.3558 | +0.0081 | 0.0256 | 0.2462 |
-| Word · Val | Trigram | 0.3498 | 0.4144 | −0.0646 | **0.0646** | **0.2188** |
-| Word · Val | Ensemble | 0.3353 | 0.4453 | −0.1100 | 0.1100 | 0.2870 |
-| Word · Gutenberg | Trigram | 0.2983 | 0.3530 | −0.0547 | **0.0658** | **0.2449** |
-| Word · Gutenberg | Ensemble | 0.3013 | 0.4192 | −0.1179 | 0.1179 | 0.3602 |
+For the reject rule, a correct prediction costs zero, an incorrect one costs $C_{\rm err}=1$, and rejection costs $C_{\rm rej}=0.35$. If confidence is calibrated, the expected cost of accepting is $C_{\rm err}(1-c_t)$, so accepting costs no more than rejecting when $c_t\ge 1-C_{\rm rej}/C_{\rm err}=0.65$. I compared that threshold with the lowest observed cost on each split’s threshold grid (spacing 0.01). The empirical minimum uses the outcomes on the split in question and serves as a reference for evaluating the Bayes rule.
 
-| Ensemble & split | $C_{\text{rej}}$ ($\tau^*$) | Always accept | Always reject | Bayes cov. | Bayes sel. acc | Bayes cost | Emp. best cost (@ $\hat{\tau}$) | Miscal. penalty |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char · Val | 0.20 (0.80) | 0.6099 | 0.2000 | 0.068 | 0.879 | 0.1946 | 0.1941 (0.82) | 0.0005 |
-| Char · Val | 0.35 (0.65) | 0.6099 | 0.3500 | 0.166 | 0.764 | 0.3312 | 0.3298 (0.69) | 0.0013 |
-| Char · Val | 0.50 (0.50) | 0.6099 | 0.5000 | 0.249 | 0.705 | 0.4491 | 0.4491 (0.50) | 0.0000 |
-| Char · Gutenberg | 0.20 (0.80) | 0.6442 | 0.2000 | 0.039 | 0.680 | **0.2047** | 0.1991 (0.91) | 0.0055 |
-| Char · Gutenberg | 0.35 (0.65) | 0.6442 | 0.3500 | 0.117 | 0.697 | 0.3445 | 0.3440 (0.67) | 0.0005 |
-| Char · Gutenberg | 0.50 (0.50) | 0.6442 | 0.5000 | 0.183 | 0.653 | 0.4719 | 0.4719 (0.50) | 0.0000 |
-| Word · Val | 0.20 (0.80) | 0.5547 | 0.2000 | 0.165 | 0.963 | 0.1731 | 0.1652 (0.61) | 0.0079 |
-| Word · Val | 0.35 (0.65) | 0.5547 | 0.3500 | 0.251 | 0.936 | 0.2780 | 0.2712 (0.36) | 0.0069 |
-| Word · Val | 0.50 (0.50) | 0.5547 | 0.5000 | 0.321 | 0.893 | 0.3737 | 0.3555 (0.20) | 0.0182 |
-| Word · Gutenberg | 0.20 (0.80) | 0.5808 | 0.2000 | 0.157 | 0.903 | 0.1838 | 0.1796 (0.57) | 0.0042 |
-| Word · Gutenberg | 0.35 (0.65) | 0.5808 | 0.3500 | 0.224 | 0.889 | 0.2966 | 0.2809 (0.36) | 0.0157 |
-| Word · Gutenberg | 0.50 (0.50) | 0.5808 | 0.5000 | 0.280 | 0.865 | 0.3979 | 0.3751 (0.29) | 0.0228 |
+| Ensemble and split | Always accept | Always reject | Bayes coverage | Bayes selective acc. | Bayes cost | Empirical threshold | Empirical cost | Cost gap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Char · Val | 0.6099 | 0.3500 | 0.1659 | 0.7635 | 0.3312 | 0.69 | 0.3298 | 0.0013 |
+| Char · Gutenberg | 0.6442 | 0.3500 | 0.1167 | 0.6974 | 0.3445 | 0.67 | 0.3440 | 0.0005 |
+| Word · Val | 0.5547 | 0.3500 | 0.2514 | 0.9362 | 0.2780 | 0.36 | 0.2712 | 0.0069 |
+| Word · Gutenberg | 0.5808 | 0.3500 | 0.2236 | 0.8887 | 0.2966 | 0.36 | 0.2809 | 0.0157 |
 
-![Reliability diagrams and cost-sensitive accept/reject curves](results/section7/calibration_accept_reject.png)
+![Ensemble reliability and accept/reject cost on validation and Gutenberg](results/section7/calibration_accept_reject.png)
 
-On Shakespeare validation, the Char Ensemble lowers ECE from 0.0215 to 0.0173, and Bayes $\tau^*$ stays within 0.0013 of the empirical minimum cost across all three rejection costs. On Gutenberg, high-confidence Shakespeare patterns misfire: bin $[0.8, 0.9)$ drops to 63.8% accuracy (mean confidence 0.844 across 20,500 tokens). At $C_{\text{rej}} = 0.20$, $\tau^* = 0.80$ reaches only 68.0% selective accuracy and costs 0.2047 (worse than always rejecting at 0.2000) until the threshold rises to 0.91 (0.1991). At the low end of the same curve, bin $[0.0, 0.1)$ jumps to 27.5% accuracy at mean confidence 0.029 (16,993 tokens) and pushes Char Ensemble MCE (0.2462) above Trigram MCE (0.2038). On unseen character trigrams ($p_3 = 1/67$), Trigram guesses uniformly (2.8% accuracy), while the Ensemble's 3.8% bigram weight breaks ties in favor of Bigram's argmax without lifting predicted confidence above ~0.03.
+At the Bayes threshold, the word ensemble accepts 22.4% of Gutenberg predictions and gets 88.9% of those right. The empirical curve bottoms out at 0.36, with cost 0.2809 against 0.2966 at the Bayes threshold. That larger threshold gap is consistent with the word model’s underconfidence. In the cost plots the circles mark the empirical minima, the stars mark the Bayes-threshold costs, and the horizontal dotted line is the cost of always rejecting. I would evaluate the confidence of a system on its deployment domain before using that confidence to send a prediction to a human or to another model.
 
-Contrary to my hypothesis, the Word Ensemble is systematically underconfident: its ECE is higher than Trigram's (0.1100 vs. 0.0646 on Val; 0.1179 vs. 0.0658 on Gutenberg) despite much better NLL and Top-1 accuracy. Linearly mixing peaked distributions with flatter backoff orders pulls down top-1 probabilities while leaving the argmax intact. When an unseen trigram falls back to $p_3 \approx 0$, Bigram ($w_2 = 0.453$) and Unigram ($w_1 = 0.140$) still predict `' '` accurately. Predicted confidence stays near 0.35–0.45 while accuracy reaches 62%–65% on validation (64.8% in $[0.3, 0.4)$, 62.4% in $[0.4, 0.5)$) and 76.6% in $[0.4, 0.5)$ on Gutenberg, with bin $[0.9, 1.0]$ empty on both splits. Because the reliability curve sits above the diagonal, $\tau^* = 0.65$ under-accepts relative to $\hat{\tau} = 0.36$ (penalty 0.0042–0.0228 across the six word rows), though selective abstention still cuts cost nearly in half compared with always accepting (0.278 vs. 0.555 on Val; 0.297 vs. 0.581 on Gutenberg). Before using linear-ensemble confidence in selective routing or human-in-the-loop abstention, post-hoc recalibration such as temperature scaling is required.
+### Distribution shift from Shakespeare to Austen
 
-### Distribution Shift on Project Gutenberg (*Pride and Prejudice*)
+I expected unseen contexts to hurt the higher orders most, and the frozen word ensemble to lose less than its bigram and trigram components. Gutenberg has 0.91% character `<UNK>` and 7.74% word `<UNK>` targets before adding `<EOS>`. Those unknowns prevent reconstructing the original text, so full-corpus Gutenberg bits per byte is invalid for either tokenizer. In the table, each cell gives validation followed by Gutenberg. Token NLL weights passages by target count. Document NLL gives every passage equal weight. The ensemble has no single context order, so its unseen-context cell is blank.
 
-Moving from Shakespeare verse to 19th-century prose introduces characters absent from Shakespeare's training vocabulary (curly quotes `“”‘’`, underscores `_`, digits, parentheses, accented letters). That produces 0.91% character `<UNK>` and 7.74% word `<UNK>` tokens. Because Section 5's lossless BPB rule requires zero `<UNK>` tokens, full-corpus BPB is invalid on Gutenberg even for character models, so I compare full corpora on NLL, Perplexity, Top-1, Top-5, Brier, ECE, `<UNK>` rate, and unseen-context rate. I expected higher-order models to degrade most steeply as conditioning contexts fail, Unigram to shift only mildly, and step-level ensembling to limit word-level loss growth.
+| Tokenizer and model | Token NLL | Doc NLL | PPL | Top-1 | Brier | ECE | Unseen context |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Char · Unigram | 3.334 / 3.338 | 3.523 / 3.823 | 28.05 / 28.17 | 0.152 / 0.168 | 0.945 / 0.935 | 0.001 / 0.017 | 0.00% / 0.00% |
+| Char · Bigram | 2.486 / 2.707 | 2.496 / 3.031 | 12.01 / 14.98 | 0.264 / 0.247 | 0.853 / 0.872 | 0.009 / 0.024 | 0.00% / 0.90% |
+| Char · Trigram | 2.027 / 2.256 | 2.016 / 2.539 | 7.59 / 9.55 | 0.390 / 0.350 | 0.742 / 0.788 | 0.022 / 0.024 | 0.14% / 2.05% |
+| Char · Ensemble | 2.019 / 2.248 | 2.000 / 2.505 | 7.53 / 9.47 | 0.390 / 0.356 | 0.741 / 0.787 | 0.017 / 0.026 |   |
+| Word · Unigram | 4.609 / 4.801 | 4.698 / 5.421 | 100.36 / 121.60 | 0.365 / 0.407 | 0.860 / 0.835 | 0.021 / 0.062 | 0.00% / 0.00% |
+| Word · Bigram | 4.169 / 5.326 | 4.055 / 6.051 | 64.63 / 205.52 | 0.419 / 0.373 | 0.664 / 0.723 | 0.044 / 0.063 | 3.46% / 7.67% |
+| Word · Trigram | 4.588 / 5.693 | 4.490 / 6.481 | 98.27 / 296.82 | 0.414 / 0.353 | 0.689 / 0.755 | 0.065 / 0.066 | 9.39% / 18.49% |
+| Word · Ensemble | 3.633 / 4.342 | 3.534 / 4.940 | 37.81 / 76.88 | 0.445 / 0.419 | 0.669 / 0.721 | 0.110 / 0.118 |   |
 
-| Tokenizer & model | Split | Tok NLL | Doc NLL | PPL | Top-1 | Top-5 | Brier | ECE | `<UNK>` rate | Unseen ctx |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char · Unigram | Val / Gutenberg | 3.334 / 3.338 | 3.523 / 3.823 | 28.05 / 28.17 | 0.152 / 0.168 | 0.401 / 0.449 | 0.945 / 0.935 | 0.001 / 0.017 | 0.00% / 0.91% | 0.0% / 0.0% |
-| Char · Bigram | Val / Gutenberg | 2.486 / 2.707 | 2.496 / 3.031 | 12.01 / 14.98 | 0.264 / 0.247 | 0.656 / 0.629 | 0.853 / 0.872 | 0.009 / 0.024 | 0.00% / 0.91% | 0.0% / 0.9% |
-| Char · Trigram | Val / Gutenberg | 2.027 / 2.256 | 2.016 / 2.539 | 7.59 / 9.55 | 0.390 / 0.350 | 0.764 / 0.721 | 0.742 / 0.788 | 0.022 / 0.024 | 0.00% / 0.91% | 0.1% / 2.0% |
-| Char · Ensemble | Val / Gutenberg | **2.019 / 2.248** | **2.000 / 2.505** | **7.53 / 9.47** | **0.390 / 0.356** | **0.766 / 0.730** | **0.741 / 0.787** | 0.017 / 0.026 | 0.00% / 0.91% | — |
-| Word · Unigram | Val / Gutenberg | 4.609 / 4.801 | 4.698 / 5.421 | 100.36 / 121.60 | 0.365 / 0.407 | 0.505 / 0.496 | 0.860 / 0.835 | 0.021 / 0.062 | 3.51% / 7.74% | 0.0% / 0.0% |
-| Word · Bigram | Val / Gutenberg | 4.169 / 5.326 | 4.055 / 6.051 | 64.63 / 205.52 | 0.419 / 0.373 | 0.552 / 0.497 | **0.664** / 0.723 | 0.044 / 0.063 | 3.51% / 7.74% | 3.5% / 7.7% |
-| Word · Trigram | Val / Gutenberg | 4.588 / 5.693 | 4.490 / 6.481 | 98.27 / 296.82 | 0.414 / 0.353 | 0.551 / 0.459 | 0.689 / 0.755 | 0.065 / 0.066 | 3.51% / 7.74% | 9.4% / 18.5% |
-| Word · Ensemble | Val / Gutenberg | **3.633 / 4.342** | **3.534 / 4.940** | **37.81 / 76.88** | **0.445 / 0.419** | **0.633 / 0.596** | 0.669 / **0.721** | 0.110 / 0.118 | 3.51% / 7.74% | — |
+![NLL and ECE on Shakespeare validation and Gutenberg](results/section7/domain_shift.png)
 
-![In-domain vs. Gutenberg NLL and ECE across all models](results/section7/domain_shift.png)
+For the word trigram, unseen contexts rise from 9.39% to 18.49% and perplexity climbs from 98.27 to 296.82. The word mixture rises from 37.81 to 76.88 and still beats the best standalone word model on Gutenberg. The validation word bigram has a slightly lower Brier score than the ensemble, even though the ensemble has lower NLL. The scores weigh different errors in the predicted probabilities. Unigram loss changes much less because it makes a single prediction distribution independent of the history. Its Top-1 accuracy even rises on both tokenizations. The unigram predicts a space, so more space targets can raise Top-1 even while the probabilities on the rest of the text give higher NLL. A change from dramatic dialogue to prose can alter token frequencies as well as the usefulness of histories. With one corpus on each side, the comparison leaves those influences entangled. Reporting unseen contexts alongside loss and calibration helps show where a transferred language model is still useful and where its probability estimates have started to fail.
 
-Higher-order models absorb the heaviest shift. Character trigram unseen contexts jump 15× (0.14% to 2.05%) and lift Char Ensemble NLL by +0.229 nats. Word bigram and trigram unseen contexts roughly double (3.5% to 7.7% and 9.4% to 18.5%) and push standalone Word Trigram perplexity from 98.3 to 296.8 (+1.105 nats). The Word Ensemble holds the word-level drop to +0.710 nats (perplexity 76.9) by backing off to lower orders on unfamiliar prose phrasing and names (*Bennet*, *Darcy*, *Bingley*). Unexpectedly, Unigram Top-1 accuracy *rises* on Gutenberg (0.152 to 0.168 on characters; 0.365 to 0.407 on words) because continuous prose contains a higher share of plain spaces (`' '`, the unigram argmax) and lowercase letters than verse plays filled with short lines and ALL-CAPS speaker headers (`ROMEO:\n`). Reporting `<UNK>` rate and unseen-context rate alongside NLL keeps domain formatting artifacts from masking real transfer loss.
-
-*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec07_ensemble.py` (outputs in `results/section7/`).
+*Reproduce with* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec07_ensemble.py`.
 
 ---
 
 ## 8. Statistical Validation on Held-Out Test Data
 
-### Frozen Models, Held-Out Test Split, and Direction Convention
+I evaluated the frozen unigram, bigram, trigram, and ensemble models on 723 passages from the sequential Shakespeare test split. The vocabularies and model counts came from training. The smoothing constants from Section 2 and the EM weights from Section 7 were fixed before this evaluation. Negative log-likelihood (NLL) is measured in nats per target, with `<EOS>` included. There were 83,132 character targets and 34,766 word targets. The character tokenizer is lossless here. Word tokenization maps 4.43% of the non-`<EOS>` targets to `<UNK>`, so word BPB is undefined under the lossless rule from Section 5.
 
-All statistical tests, bootstrap routines, power formulas, and dependence diagnostics live in `src/probabilistic_lm/validation.py`, with hand-checked and SciPy-verified tests (`ttest_rel`, `binomtest`, `chi2.sf`, `nct`) in `tests/test_validation.py`.
+The ensemble had the lowest corpus NLL for both tokenizers, at 2.1008 for characters and 3.8327 for words. I use $A-B$ throughout for loss differences, so a negative value favors $A$. A model that wins on corpus NLL can still narrow or lose its lead on another metric. For instance, the word bigram had slightly lower Brier loss (0.6765) than the word ensemble (0.6855). The full metrics are in [test_summary.csv](results/section8/test_summary.csv).
 
-Here I evaluate Tiny Shakespeare's held-out `test` split for the first time (723 passages; 83,132 character targets and 34,766 word targets including `<EOS>`). Every smoothing prior and ensemble weight stayed frozen at the values chosen in Sections 2 and 7 on `train` and `validation` (`CHAR_ALPHAS = {1: 1e-5, 2: 0.5, 3: 0.1}`, EM weights (0.000, 0.038, 0.962); `WORD_ALPHAS = {1: 2.0, 2: 0.001, 3: 0.001}`, EM weights (0.140, 0.453, 0.407)), with zero tuning on `test`.
+### Paired bootstrap and paired loss test
 
-| Tokenizer | Model | Tok NLL | Doc NLL | Tok PPL | Tok BPB | Top-1 | Top-5 | Brier | `<UNK>` rate |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char | Unigram | 3.3709 | 3.5885 | 29.10 | 4.9058 | 0.1468 | 0.3943 | 0.9473 | 0.00% |
-| Char | Bigram | 2.4886 | 2.5255 | 12.04 | 3.6218 | 0.2692 | 0.6569 | 0.8487 | 0.00% |
-| Char | Trigram | 2.1258 | 2.2503 | 8.38 | 3.0939 | 0.3795 | 0.7496 | 0.7591 | 0.00% |
-| Char | Ensemble | **2.1008** | **2.1954** | **8.17** | **3.0573** | **0.3804** | **0.7546** | **0.7577** | 0.00% |
-| Word | Unigram | 4.6996 | 4.8724 | 109.91 | — | 0.3510 | 0.4992 | 0.8689 | 4.43% |
-| Word | Bigram | 4.3885 | 4.5641 | 80.52 | — | 0.4106 | 0.5432 | **0.6765** | 4.43% |
-| Word | Trigram | 4.9903 | 5.3022 | 146.98 | — | 0.3893 | 0.5189 | 0.7150 | 4.43% |
-| Word | Ensemble | **3.8327** | **3.9494** | **46.19** | — | **0.4349** | **0.6308** | 0.6855 | 4.43% |
+I expected the large gaps between model orders to survive a multiple-testing correction and the character ensemble to have a smaller edge over the character trigram. Both models in each comparison score the same passages. Pairing keeps the difficulty of a speech shared between the two losses. Resampling individual targets would break up runs of related predictions within a speech. I used a passage as the block and treated blocks as independent for inference. Neighboring speeches can still share a scene or speaker, so this is a working assumption for this split.
 
-Throughout this section, loss is per-token negative log-likelihood $-\ln P(x_t \mid h_t)$ in nats (`include_eos=True`), and the difference is always $\Delta = L_A - L_B$, so negative values mean Model $A$ has lower loss than Model $B$. Following Section 5's lossless rule, word BPB is omitted because the held-out word split contains 4.43% `<UNK>` tokens, whereas character tokenization is lossless (0.00% `<UNK>`).
+Let $d_b=L_A(b)-L_B(b)$ be the difference of mean NLLs on passage $b$, and let $n_b$ be its number of targets. For each of 5,000 bootstrap replicates I sampled $B=723$ passage indices $b_i$ with replacement and computed the token-weighted corpus difference (Tok $\Delta$):
 
-### Block-Level Paired Bootstrap, Paired t-Test, and Bonferroni Correction
+$$\hat{\Delta}^{*}=\frac{\sum_{i=1}^{B} n_{b_i}d_{b_i}}{\sum_{i=1}^{B} n_{b_i}}.$$
 
-Consecutive tokens inside a speech share speakers, meter, and syntax, so treating all 83,132 characters or 34,766 words as independent samples understates variance. I used the $B = 723$ held-out passages as paired blocks. For each pair $(A, B)$, resampling block indices $(b_1, \dots, b_B)$ with replacement ($R = 10{,}000$ replicates using a shared per-pair seed `SEED + pair_idx`) keeps both models aligned on the same sampled passages:
+The two intervals for a pair use the same draws, with percentile tails at $\alpha/2$ and $\alpha/(2K)$. The paired $t$ test uses the unweighted passage mean (Doc $\Delta=\bar d$) and the statistic $t=\bar d/(s_d/\sqrt B)$, with $B-1=722$ degrees of freedom. The reported family has $K=6$ loss comparisons, so the Bonferroni cutoff is $0.05/6\approx0.00833$ and $p_{\mathrm{adj}}=\min(1,6p)$. This family is narrower than the 12 contrasts examined in the earlier analysis. Interpret these adjusted values within the six reported contrasts.
 
-$$\hat{\Delta}^{*(r)} = \frac{\sum_{i=1}^{B} w_{b_i}\bigl(L_A(b_i) - L_B(b_i)\bigr)}{\sum_{i=1}^{B} w_{b_i}}, \qquad t = \frac{\bar{d}}{s_d / \sqrt{B}}, \qquad d_b = L_A(b) - L_B(b)$$
+| Pair ($A-B$) | Tok $\Delta$ | 95% Tok CI | Bonferroni Tok CI | Doc $\Delta$ | Doc $t$ ($p_{\mathrm{adj}}$) |
+| --- | ---: | --- | --- | ---: | ---: |
+| Char Ensemble − Trigram | −0.0251 | [−0.0280, −0.0224] | [−0.0291, −0.0216] | −0.0549 | −19.33 (1.19e−66) |
+| Char Trigram − Bigram | −0.3627 | [−0.3723, −0.3525] | [−0.3754, −0.3491] | −0.2753 | −27.35 (8.24e−113) |
+| Char Bigram − Unigram | −0.8823 | [−0.8988, −0.8669] | [−0.9045, −0.8613] | −1.0629 | −86.70 (underflow) |
+| Word Ensemble − Bigram | −0.5558 | [−0.5776, −0.5350] | [−0.5852, −0.5280] | −0.6147 | −51.77 (1.88e−244) |
+| Word Trigram − Bigram | +0.6018 | [+0.5746, +0.6302] | [+0.5659, +0.6403] | +0.7381 | +38.62 (4.75e−177) |
+| Word Trigram − Unigram | +0.2906 | [+0.2429, +0.3401] | [+0.2290, +0.3545] | +0.4298 | +13.48 (2.53e−36) |
 
-Setting $w_b = n_b$ (passage token count) yields the corpus token-level NLL difference (`Tok Δ`), while $w_b = 1$ gives the unweighted passage-mean difference (`Doc Δ`) tested by the two-sided paired $t$-test ($df = 722$). To control family-wise error across all $K = 12$ pre-specified pairs (6 character plus 6 word) at $\alpha = 0.05$, I applied Bonferroni correction ($\alpha_{\text{adj}} = 0.05/12 = 0.00417$, $p_{\text{bonf}} = \min(1, 12p)$) and computed matching $(1 - \alpha/12)$ simultaneous bootstrap intervals from the same resamples.
+![Token-weighted paired bootstrap intervals and the practical band](results/section8/paired_bootstrap.png)
 
-I expected pairing on identical passages to produce tight intervals and large model-order gaps to clear Bonferroni easily, while `Char: Ensemble − Trigram` should remain statistically detectable yet small on the corpus metric `Tok Δ`.
+All six Doc tests reject after adjustment, and all six token-weighted intervals exclude zero. The surprise was the word trigram. On validation it led the word unigram by 0.021 nats, and on test it trailed by 0.2906 nats. The later test passages have a higher `<UNK>` rate (4.43% against 3.51% in validation). Sparse word contexts are one plausible reason why the trigram has trouble carrying its validation advantage over to this split. The split leaves that cause open. For a benchmark that will be used on later texts, the ranking on held-out passages is part of the evidence for choosing the order.
 
-| Tokenizer | Comparison ($A - B$) | Tok $\Delta$ | 95% Boot CI | Bonf. CI ($K=12$) | Rel. PPL $\Delta$ | Doc $\Delta$ | Doc paired $t$ ($p_{\text{bonf}}$) | Prac. (Tok $\ge 0.05$) |
-| --- | --- | ---: | --- | --- | ---: | ---: | ---: | :---: |
-| Char | Ensemble − Trigram | −0.0251 | [−0.0281, −0.0223] | [−0.0294, −0.0208] | −2.5% | −0.0549 | −19.33 (2.4e−66) | No |
-| Char | Ensemble − Bigram | −0.3878 | [−0.3958, −0.3798] | [−0.3990, −0.3758] | −32.1% | −0.3301 | −42.71 (1.1e−198) | Yes |
-| Char | Ensemble − Unigram | −1.2701 | [−1.2856, −1.2560] | [−1.2939, −1.2500] | −71.9% | −1.3931 | −117.95 (<1e−300\*) | Yes |
-| Char | Trigram − Bigram | −0.3627 | [−0.3724, −0.3524] | [−0.3767, −0.3471] | −30.4% | −0.2753 | −27.35 (1.6e−112) | Yes |
-| Char | Trigram − Unigram | −1.2450 | [−1.2596, −1.2311] | [−1.2674, −1.2249] | −71.2% | −1.3382 | −111.89 (<1e−300\*) | Yes |
-| Char | Bigram − Unigram | −0.8823 | [−0.8989, −0.8676] | [−0.9065, −0.8614] | −58.6% | −1.0629 | −86.70 (<1e−300\*) | Yes |
-| Word | Ensemble − Trigram | −1.1576 | [−1.1918, −1.1255] | [−1.2070, −1.1093] | −68.6% | −1.3528 | −59.49 (1.9e−279) | Yes |
-| Word | Ensemble − Bigram | −0.5558 | [−0.5778, −0.5347] | [−0.5874, −0.5259] | −42.6% | −0.6147 | −51.77 (3.8e−244) | Yes |
-| Word | Ensemble − Unigram | −0.8669 | [−0.8869, −0.8477] | [−0.8962, −0.8389] | −58.0% | −0.9230 | −72.25 (<1e−300\*) | Yes |
-| Word | Trigram − Bigram | +0.6018 | [+0.5747, +0.6298] | [+0.5623, +0.6438] | +82.5% | +0.7381 | +38.62 (9.5e−177) | Yes |
-| Word | Trigram − Unigram | +0.2906 | [+0.2433, +0.3398] | [+0.2229, +0.3625] | +33.7% | +0.4298 | +13.48 (5.1e−36) | Yes |
-| Word | Bigram − Unigram | −0.3112 | [−0.3454, −0.2758] | [−0.3615, −0.2600] | −26.7% | −0.3083 | −14.62 (1.6e−41) | Yes |
+### Token dependence
 
-\*Values shown as <1e−300 appear as `0.0` in `pairwise_comparisons.csv` because `2 * stats.t.sf(|t|, 722)` underflows float64 below ~1e−323 for $|t| \ge 72.25$.
+I expected positive short-lag autocorrelation in the loss differences, since neighboring predictions can encounter the same unfamiliar word or recurring speaker cue. I concatenated the passage-level sequences to inspect lags 1 through 12, so the diagnostic includes the joins between passages. I compared standard errors from contiguous blocks of 1, 10, 50, 200, and 500 targets, discarding leftover targets for each fixed size. For passages I used the standard deviation of the token-weighted bootstrap replicates above. If the target losses were independent and had similar variances, the equal-block variance inflation factor $\mathrm{VIF}=(\mathrm{SE}_{M}/\mathrm{SE}_{1})^2$ would stay near one. The quantity $T/\mathrm{VIF}$ expresses the observed precision on the scale of independent targets.
 
-![Block-level paired bootstrap 95% and Bonferroni simultaneous confidence intervals](results/section8/paired_bootstrap.png)
-
-All 12 pairs survive Bonferroni correction across $K = 12$. Held-out `test` reverses one validation ranking: standalone Word Trigram loses to Word Unigram by +0.2906 nats (+33.7% perplexity, $p_{\text{bonf}} = 5.1 \times 10^{-36}$). That flips its narrow 0.021-nat validation edge because later plays in the sequential `test` split contain more unseen word bigrams and push `<UNK>` from 3.51% to 4.43%. On `Char: Ensemble − Trigram`, the unweighted passage mean `Doc Δ` (−0.0549 nats, tested by `paired_t_test`) is more than twice the corpus metric `Tok Δ` (−0.0251 nats) because short speeches carry a higher share of unseen character trigrams where the ensemble's 3.8% bigram weight rescues standalone trigram's uniform 1/67 fallback. Reporting both token-weighted and document-weighted differences alongside paired block intervals exposes this length skew directly.
-
-### Token Dependence: Autocorrelation and Variance Inflation
-
-I expected per-token loss differences $\delta_t = \ell_{A,t} - \ell_{B,t}$ to show positive short-range autocorrelation (an unfamiliar word or speaker header affects several consecutive predictions) and block-level standard errors to exceed the naive token-level SE ($M = 1$). Under i.i.d. tokens, $\hat{\rho}_k \approx 0$ for all $k \ge 1$ and the Variance Inflation Factor $\text{VIF}(M) = (\text{SE}_M / \text{SE}_1)^2$ stays near 1.0; under positive serial dependence, $\text{VIF}(M) > 1$ and effective sample size drops to $T_{\text{eff}} = T / \text{VIF}$. I computed `lag_autocorrelation` ($k = 1, \dots, 20$) on concatenated test passages and compared fixed-block SEs ($M \in \{1, 10, 50, 200, 1000\}$) and Step 2's passage bootstrap SEs against $M = 1$.
-
-| Pair | Unit | Block size $M$ | Blocks $B$ | SE (nats) | VIF $(\text{SE}_M/\text{SE}_1)^2$ | Effective tokens $T_{\text{eff}}$ |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Char: Ensemble − Trigram | Token ($M=1$) | 1 | 83,132 | 0.00083 | 1.00 | 83,132 |
-| Char: Ensemble − Trigram | Fixed block | 50 | 1,662 | 0.00118 | 2.04 | 40,761 |
-| Char: Ensemble − Trigram | Passage | 114.98 | 723 | 0.00147 | **3.17** | 26,184 |
-| Char: Ensemble − Trigram | Fixed block | 1,000 | 83 | 0.00190 | 5.27 | 15,773 |
-| Char: Trigram − Bigram | Token ($M=1$) | 1 | 83,132 | 0.00374 | 1.00 | 83,132 |
-| Char: Trigram − Bigram | Passage | 114.98 | 723 | 0.00515 | **1.90** | 43,747 |
-| Char: Trigram − Bigram | Fixed block | 1,000 | 83 | 0.00709 | 3.60 | 23,075 |
-| Word: Ensemble − Bigram | Token ($M=1$) | 1 | 34,766 | 0.00869 | 1.00 | 34,766 |
-| Word: Ensemble − Bigram | Passage | 48.09 | 723 | 0.01093 | **1.58** | 21,994 |
-| Word: Ensemble − Bigram | Fixed block | 1,000 | 34 | 0.01240 | 2.03 | 17,092 |
-
-![Loss-difference autocorrelation across lags and block-size variance inflation](results/section8/token_dependence.png)
-
-Lag-1 autocorrelation is strongly positive on all three pairs (+0.316 for Char Ensemble − Trigram, +0.214 for Char Trigram − Bigram, +0.130 for Word Ensemble − Bigram), while Word Ensemble − Bigram dips to −0.081 at lag 2 from the alternating `word -> " " -> word` rhythm noted in Section 1. At the passage scale, naive token SE understates uncertainty by $\sqrt{3.17} = 1.78\times$ on Char Ensemble − Trigram (83,132 characters drop to 26,184 effective tokens), $1.38\times$ on Char Trigram − Bigram, and $1.26\times$ on Word Ensemble − Bigram. Char Ensemble − Trigram's passage VIF (3.17 at mean $M = 115$) exceeds fixed-block $M = 200$ (2.55) because skewed passage lengths correlate with unseen-trigram spikes, whereas equal-size blocks slice across speeches and average that heterogeneity out. At $M = 1{,}000$, character VIF climbs to 5.27 and 3.60 even though lag-10 autocorrelation is near zero because consecutive passages belong to the same play and scene and add slow multi-speech drift (while Word at $M = 1{,}000$ has only $B = 34$ blocks). Evaluating LM confidence intervals at the document or chapter level avoids understating standard errors by nearly 2×.
-
-### Statistical Power and Required Sample Size
-
-Under $H_1: \mu_d = \delta$ with passage-difference standard deviation $\sigma_d$, the two-sided normal-approximation power and minimum block count for target power $1 - \beta$ at level $\alpha$ are:
-
-$$\text{Power}(B, \delta, \sigma_d, \alpha) = \Phi\!\left(\frac{|\delta|\sqrt{B}}{\sigma_d} - z_{1-\alpha/2}\right) + \Phi\!\left(-\frac{|\delta|\sqrt{B}}{\sigma_d} - z_{1-\alpha/2}\right), \qquad B_{\min} = \left\lceil\left(\frac{(z_{1-\alpha/2} + z_{1-\beta})\sigma_d}{|\delta|}\right)^2\right\rceil$$
-
-Because Word passage differences are 4.2× noisier than Character differences ($\sigma_d = 0.3193$ for `Word: Ensemble vs. Bigram` vs. $\sigma_d = 0.0763$ for `Char: Ensemble vs. Trigram`), I expected Word comparisons to require roughly $4.2^2 \approx 17.5\times$ more passages for the same $\delta$, and Bonferroni across $K = 12$ tests to inflate $B_{\min}$ by $(z_{1-0.05/24} + z_{0.80})^2 / (z_{0.975} + z_{0.80})^2 = 1.75\times$.
-
-| Scenario ($\sigma_d$) | Effect $\delta$ (nats) | Cohen $d_z$ | $B_{\min}$ (80%, $\alpha=0.05$) | $B_{\min}$ (80%, Bonf. $K=12$) | Power at $B=723$ ($\alpha=0.05$) | Power at $B=723$ (Bonf. $K=12$) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Char Ens vs. Tri (0.076) | 0.01 | 0.131 | 457 | 800 | 94.1% | 74.5% |
-| Char Ens vs. Tri (0.076) | 0.02 | 0.262 | 115 | 200 | 100.0% | 100.0% |
-| Char Ens vs. Tri (0.076) | 0.05 | 0.655 | 19 | 32 | 100.0% | 100.0% |
-| Char Ens vs. Tri (0.076) | 0.10 | 1.311 | 5 | 8 | 100.0% | 100.0% |
-| Word Ens vs. Bi (0.319) | 0.01 | 0.031 | 8,002 | 14,009 | 13.4% | 2.2% |
-| Word Ens vs. Bi (0.319) | 0.02 | 0.063 | 2,001 | 3,503 | 39.2% | 11.9% |
-| Word Ens vs. Bi (0.319) | 0.05 | 0.157 | 321 | 561 | 98.8% | 91.1% |
-| Word Ens vs. Bi (0.319) | 0.10 | 0.313 | 81 | 141 | 100.0% | 100.0% |
-
-![Statistical power curves for alpha=0.05 and Bonferroni alpha/12](results/section8/power_curves.png)
-
-The curves confirm the $17.5\times$ word-vs-character gap and $1.75\times$ Bonferroni cost. Our 723-passage test set detects a 0.01-nat character gain with 94.1% power (74.5% under Bonferroni), yet it has only 13.4% unadjusted power (2.2% under Bonferroni) for a 0.01-nat word gain and needs 321–561 passages to resolve a 0.05-nat word difference. As verified against exact `scipy.stats.nct` in `tests/test_validation.py`, the closed-form normal $z$-approximation is slightly optimistic for very small block counts ($B \lesssim 30$, especially under Bonferroni) because Student-$t_{B-1}$ has heavier tails than $N(0, 1)$, so small-sample sweeps need a few extra blocks beyond the $z$-formula. For multi-model ablation benchmarks, test-set size should be planned around the noisiest tokenizer and the Bonferroni-adjusted $\alpha / K$.
-
-### McNemar's Test: Independent Units vs. Dependent Tokens
-
-For paired binary top-1 correctness $(a_i, b_i) \in \{0, 1\}^2$ on $n$ independent units, McNemar's test uses only the discordant counts $n_{10}$ ($A$ right, $B$ wrong) and $n_{01}$ ($A$ wrong, $B$ right), with $m = n_{10} + n_{01}$. Under $H_0: p_{10} = p_{01}$, $n_{10} \mid m \sim \text{Binomial}(m, 0.5)$, which gives exact $p_{\text{exact}} = \min\!\left(1, 2\sum_{k=0}^{\min(n_{10}, n_{01})} \binom{m}{k} 0.5^m\right)$ and continuity-corrected $\chi^2 = (\max(0, |n_{10} - n_{01}| - 1))^2 / m$ with $p_{\chi^2} = \operatorname{erfc}(\sqrt{\chi^2/2})$, both verified against `scipy.stats.binomtest` and `scipy.stats.chi2.sf`.
-
-Under a stationary Markov chain with lag-1 persistence $\rho$, the variance of $n_{10} - n_{01}$ grows by $(1+\rho)/(1-\rho)$, so I expected naive McNemar under true $H_0$ ($p_{10} = p_{01} = 0.15$, $n = 1{,}000$, 500 trials) to inflate false positives from 5% toward ~50% by $\rho = 0.8$. On real held-out text, I expected sampling one random token per passage ($n = 723$) to restore independence at lower power, while naive all-token McNemar would produce invalidly inflated $\chi^2$ statistics by treating correlated tokens as independent.
-
-| Synthetic regime ($n=1{,}000$, 500 trials) | $p_{10}, p_{01}$ | Persistence $\rho$ | Mean $\chi^2$ | Reject rate ($\chi^2$, $\alpha=0.05$) | Reject rate (exact, $\alpha=0.05$) |
+| Pair | Unit | Size (mean for passages) | SE (nats) | VIF | Effective targets |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Independent $H_0$ | 0.15, 0.15 | 0.0 | 0.98 | **5.4%** | **5.4%** |
-| Dependent Markov $H_0$ | 0.15, 0.15 | 0.3 | 1.71 | 12.8% | 12.8% |
-| Dependent Markov $H_0$ | 0.15, 0.15 | 0.6 | 3.98 | 29.8% | 29.8% |
-| Dependent Markov $H_0$ | 0.15, 0.15 | 0.8 | 8.35 | **48.0%** | **48.2%** |
-| Independent $H_1$ | 0.18, 0.12 | 0.0 | 12.53 | 92.6% | 92.6% |
+| Char Ensemble − Trigram | Target | 1 | 0.00083 | 1.00 | 83,132 |
+| Char Ensemble − Trigram | Fixed block | 200 | 0.00132 | 2.55 | 32,589 |
+| Char Ensemble − Trigram | Fixed block | 500 | 0.00163 | 3.89 | 21,374 |
+| Char Ensemble − Trigram | Passage | 114.98 | 0.00146 | 3.14 | 26,450 |
+| Word Ensemble − Bigram | Target | 1 | 0.00869 | 1.00 | 34,766 |
+| Word Ensemble − Bigram | Fixed block | 200 | 0.01082 | 1.55 | 22,462 |
+| Word Ensemble − Bigram | Fixed block | 500 | 0.01177 | 1.83 | 18,953 |
+| Word Ensemble − Bigram | Passage | 48.09 | 0.01074 | 1.53 | 22,767 |
 
-| Real test pair ($A$ vs. $B$) | Indep. 1/passage ($n=723$): $n_{10}, n_{01}$ | Indep. $\chi^2$ ($p_{\text{exact}}$) | Naive all-token ($n$ ratio): $n_{10}, n_{01}$ | Naive $\chi^2$ (INVALID) |
-| --- | --- | ---: | --- | ---: |
-| Char: Ensemble vs. Trigram | 2, 0 | 0.50 (0.500) | 148, 83 (115.0×) | 17.73 |
-| Char: Trigram vs. Bigram | 109, 28 | 46.72 (1.7e−12) | 12,226, 3,043 (115.0×) | 5,521.59 |
-| Word: Ensemble vs. Bigram | 24, 6 | 9.63 (0.0014) | 1,145, 309 (48.1×) | 479.52 |
-| Word: Ensemble vs. Trigram | 85, 13 | 51.44 (4.0e−14) | 2,297, 708 (48.1×) | 839.18 |
+![Autocorrelation of loss gaps and standard-error inflation by block size](results/section8/token_dependence.png)
 
-![McNemar Type-I error inflation under Markov dependence and real test set comparison](results/section8/mcnemar_dependence.png)
+Lag 1 was positive for both comparisons (0.316 for characters, 0.130 for words). Words dipped to −0.081 at lag 2. Alternation between words and standalone spaces could contribute to that pattern. For the character contrast, the passage-level SE was about 1.77 times the single-target SE. The VIF at 500 targets was larger still. Those blocks can span several related speeches, and the fixed-size blocks and variable-length passages also group the data differently. For model comparisons on text, the nominal number of predictions can greatly overstate the information available for an error bar.
 
-In the Markov simulation, McNemar stays calibrated under independence (5.4% false positives, mean $\chi^2 = 0.98$, and 92.6% power under $H_1$) and breaks sharply as dependence grows: false positives climb to 12.8% at $\rho = 0.3$, 29.8% at $\rho = 0.6$, and 48.0% at $\rho = 0.8$, closely tracking the $(1+\rho)/(1-\rho)$ theory curve (slightly below it due to the −1 continuity correction). On real held-out text, 1-token-per-passage sampling restores independence but drops 99.1% of character tokens. On `Char: Ensemble vs. Trigram`, only $m = 2$ discordant tokens survive (`2` vs. `0`, $p_{\text{exact}} = 0.50$), so there is too little power to detect the +0.09 percentage-point accuracy edge, while the three larger gaps still reject cleanly ($p_{\text{exact}} \le 0.0014$). Naive all-token McNemar is invalid on correlated text because its denominator assumes independent tokens (mixing intra-passage correlation with the 115.0× / 48.1× token count jump). McNemar belongs on independent item-level benchmarks (one binary decision per prompt or document), whereas full-corpus token comparisons require block-level tests such as the passage bootstrap and paired $t$-test above.
+### Power for passage-mean differences
 
-### Statistical Significance vs. Practical Importance
+I used the two ensemble comparisons to ask how much text would be needed to detect a specified Doc effect $\delta$. With passage-difference SD $\sigma_d$, put $\lambda=|\delta|\sqrt B/\sigma_d$ and $z=z_{1-\alpha/2}$. For a two-sided normal approximation the power at $B$ passages is $\Phi(\lambda-z)+\Phi(-\lambda-z)$. The planning estimate for 80% power rounds up $[(z+z_{0.80})\sigma_d/|\delta|]^2$, using the nearer rejection tail. I plugged in the SD measured on this test set as a sensitivity exercise. I expected the higher-variance word contrast to need many more passages for the same size effect.
 
-A small $p$-value only shows that a difference is unlikely under sampling noise; deciding whether a model change is worth extra complexity requires an explicit effect-size threshold. Setting $|\Delta\text{NLL}| \ge 0.05$ nats/token on the corpus metric `Tok Δ` (~5% relative perplexity change) splits the 12 statistically significant pairs cleanly.
+| Pair | Doc effect (nats) | Blocks at $\alpha$ | Blocks at $\alpha/6$ | Power at 723, $\alpha$ | Power at 723, $\alpha/6$ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Char Ensemble − Trigram | 0.01 | 457 | 705 | 94.1% | 81.2% |
+| Char Ensemble − Trigram | 0.02 | 115 | 177 | 100.0% | 100.0% |
+| Char Ensemble − Trigram | 0.05 | 19 | 29 | 100.0% | 100.0% |
+| Word Ensemble − Bigram | 0.01 | 8,002 | 12,346 | 13.4% | 3.6% |
+| Word Ensemble − Bigram | 0.02 | 2,001 | 3,087 | 39.2% | 17.0% |
+| Word Ensemble − Bigram | 0.05 | 321 | 494 | 98.8% | 94.2% |
 
-Eleven pairs are both statistically significant and practically large: `Word: Ensemble − Bigram` cuts corpus NLL by −0.5558 nats (−42.6% perplexity, 80.52 to 46.19; +2.4 percentage points Top-1; $p_{\text{bonf}} = 3.8 \times 10^{-244}$), and `Char: Trigram − Bigram` cuts corpus NLL by −0.3627 nats (−30.4% perplexity, −0.528 BPB, +11.0 percentage points Top-1; $p_{\text{bonf}} = 1.6 \times 10^{-112}$).
+![Normal-approximation power at alpha 0.05 and the Bonferroni cutoff](results/section8/power_curves.png)
 
-`Char: Ensemble − Trigram` sits on the other side of the threshold. It is strongly significant ($t = -19.33$, $p_{\text{bonf}} = 2.4 \times 10^{-66}$; 95% corpus CI [−0.0281, −0.0223]), yet reduces corpus NLL by only 0.0251 nats (−2.5% perplexity, 8.38 to 8.17), lowers BPB by 0.0365 bits/byte, and adds less than 0.1 percentage point to Top-1 accuracy (37.95% to 38.04%). Even though unweighted `Doc Δ` (−0.0549 nats) crosses 0.05 because short passages have more unseen trigrams, a 0.025-nat corpus improvement rarely justifies serving a multi-model mixture when memory or latency is tight. On large NLP test sets, even tiny gains produce $p < 10^{-10}$, so model selection should always weigh effect sizes and block-level confidence intervals against a concrete practical bar.
+The word SD was 0.3193 against 0.0763 for characters. Squaring their ratio gives roughly 17.5 times the passage count at the same target power, before rounding. For a word gap of 0.05 nats, the Bonferroni cutoff raises the estimate from 321 to 494 passages. At the test size, a 0.01-nat word gap would be hard to distinguish from noise even before adjustment. The normal calculation can be optimistic with very few passages because Student's $t$ has heavier tails. For planning a comparison on new text, I would use pilot passages to estimate the SD and size the test for the smaller effects I want to detect.
 
-*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec08_validation.py` (outputs in `results/section8/`).
+### McNemar and accuracy
+
+For a pair of Top-1 decisions on one target, $n_{10}$ counts cases only $A$ gets right and $n_{01}$ counts cases only $B$ gets right. Under equal marginal accuracy and independent units, $n_{10}$ conditional on $m=n_{10}+n_{01}$ follows $\mathrm{Binomial}(m,\tfrac12)$. The exact two-sided $p$ doubles the lower binomial tail at $\min(n_{10},n_{01})$, capped at one. The continuity-corrected statistic is $\max(0,|n_{10}-n_{01}|-1)^2/m$ for $m>0$.
+
+I simulated 500 sequences of 1,000 paired decisions per regime. The chain starts from the state probabilities and copies the preceding state with probability $\rho$, otherwise drawing a fresh state. Under $H_0$, $p_{10}=p_{01}=0.15$. The difference score for one decision is $+1$, $-1$, or zero, with lag-$k$ correlation $\rho^k$. The asymptotic variance multiplier is $1+2\sum_{k=1}^\infty \rho^k=(1+\rho)/(1-\rho)$. I expected higher persistence to raise the mean naive $\chi^2$ and the false-positive rate even though both models retain equal marginal accuracy.
+
+![Synthetic McNemar null rejection and mean chi-square against asymptotic reference curves](results/section8/mcnemar_dependence.png)
+
+The continuity-corrected test rejected 5.4% of independent null sequences and 48.0% of null sequences at $\rho=0.8$. The mean statistic rose from 0.98 to 8.35, near asymptotic references one and nine. Finite sequence length, the continuity correction, and simulation variation can account for differences from the reference curves. Under the independent alternative ($p_{10}=0.18$, $p_{01}=0.12$), rejection was 92.6%. The exact binomial version also over-rejected under dependence because it uses the same independence assumption. The five regimes are in [mcnemar_synthetic.csv](results/section8/mcnemar_synthetic.csv).
+
+For real text I sampled one uniform target per passage, including `<EOS>`, and used the same targets for both models in each pair. This gives each passage one vote and avoids within-passage clusters. The independence of different passages is still an assumption. I expected few discordances for the character ensemble and trigram because their overall Top-1 rates are close.
+
+| Pair | $n_{10}$ | $n_{01}$ | Corrected $\chi^2$ | Exact $p$ |
+| --- | ---: | ---: | ---: | ---: |
+| Char Ensemble − Trigram | 2 | 0 | 0.50 | 0.500 |
+| Char Trigram − Bigram | 109 | 28 | 46.72 | 1.74e−12 |
+| Word Ensemble − Bigram | 24 | 6 | 9.63 | 0.00143 |
+
+Only two sampled decisions distinguish the character ensemble from the trigram, so the result supplies little evidence of an accuracy gap. Using every target in a naive McNemar test would group dependent decisions and change the weighting toward long speeches. Even with independent targets, a true accuracy gap tends to produce a larger statistic at larger sample sizes, so comparing real-text statistics from the two sample sizes cannot isolate dependence. For full-text accuracy I would resample the paired passages and recompute a token-weighted accuracy gap.
+
+### Practical size of the loss differences
+
+I used an absolute corpus gap of 0.05 nats per target as a practical threshold, about a 5% relative perplexity change since $\mathrm{PPL}_A/\mathrm{PPL}_B=e^{\Delta_{\mathrm{Tok}}}$. Five of the six reported pairs cross that threshold. The word ensemble lowers perplexity from 80.52 to 46.19 over the word bigram. The character ensemble changes it from 8.38 to 8.17 over the trigram and raises Top-1 accuracy by 0.095 percentage points. Its average passage gain, 0.0549 nats, is larger than its corpus gain, 0.0251 nats, because length weighting pulls the measured gain toward zero here. The corpus interval is narrow and sits inside the practical band. On a latency-sensitive character model, I would weigh that corpus gain against serving an extra mixture.
+
+*Reproduce with base seed 42.* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec08_validation.py` (raw results in [results/section8](results/section8/)).

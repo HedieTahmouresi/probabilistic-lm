@@ -15,11 +15,7 @@
       "3": 0.001
     },
     "cost_error": 1.0,
-    "cost_rejects": [
-      0.2,
-      0.35,
-      0.5
-    ],
+    "cost_reject": 0.35,
     "indicators": {
       "char": "e",
       "word": "the"
@@ -29,72 +25,160 @@
     "num_passages": 2509,
     "total_bytes": 737944
   },
+  "corpus_stats": {
+    "char_val": {
+      "num_docs": 722,
+      "num_tokens": 105524,
+      "unk_rate": 0.0,
+      "bpb_valid": true
+    },
+    "char_gutenberg": {
+      "num_docs": 2509,
+      "num_tokens": 731253,
+      "unk_rate": 0.009051189443755284,
+      "bpb_valid": false
+    },
+    "word_val": {
+      "num_docs": 722,
+      "num_tokens": 43946,
+      "unk_rate": 0.035142513418471216,
+      "bpb_valid": false
+    },
+    "word_gutenberg": {
+      "num_docs": 2509,
+      "num_tokens": 284011,
+      "unk_rate": 0.07739554248282428,
+      "bpb_valid": false
+    }
+  },
   "em_weights": {
     "char": [
-      0.0,
-      0.038062,
-      0.961938
+      6.793809612778272e-11,
+      0.03806235816890113,
+      0.9619376417631608
     ],
     "word": [
-      0.139956,
-      0.452986,
-      0.407058
+      0.1399558289267895,
+      0.45298644189329523,
+      0.40705772917991534
     ]
+  },
+  "corpus_variance": {
+    "char_val": {
+      "target_token": "e",
+      "num_tokens": 105524,
+      "mean_p": 0.08127024845896898,
+      "mean_total_var": 0.05603345172057608,
+      "mean_within_var": 0.05575643502394094,
+      "mean_between_var": 0.0002770166966351447,
+      "between_share": 0.004943773551851727
+    },
+    "char_gutenberg": {
+      "target_token": "e",
+      "num_tokens": 731253,
+      "mean_p": 0.09056193192397011,
+      "mean_total_var": 0.06218740902360573,
+      "mean_within_var": 0.061869483372401946,
+      "mean_between_var": 0.00031792565120378625,
+      "between_share": 0.005112379759753374
+    },
+    "word_val": {
+      "target_token": "the",
+      "num_tokens": 43946,
+      "mean_p": 0.011078785966126409,
+      "mean_total_var": 0.010687072197837134,
+      "mean_within_var": 0.01048852235259226,
+      "mean_between_var": 0.00019854984524487644,
+      "between_share": 0.018578506963306495
+    },
+    "word_gutenberg": {
+      "target_token": "the",
+      "num_tokens": 284011,
+      "mean_p": 0.012300500228601926,
+      "mean_total_var": 0.01186745802302539,
+      "mean_within_var": 0.011661095662838206,
+      "mean_between_var": 0.00020636236018718268,
+      "between_share": 0.01738892691145786
+    }
   },
   "highlights": {
     "val_nll_em": {
-      "char": 2.019419,
-      "word": 3.632654
-    },
-    "corpus_between_share": {
-      "char_val": 0.004944,
-      "char_gutenberg": 0.005112,
-      "word_val": 0.018579,
-      "word_gutenberg": 0.017389
+      "char": 2.019418564041221,
+      "word": 3.6326544965850918
     },
     "step_vs_seq_nll": {
       "char_val": {
-        "step": 2.019419,
-        "seq": 2.026693,
-        "wins": 0.5139
+        "step": 2.01941856404122,
+        "seq": 2.026693228263533,
+        "wins": 0.5138504155124654
       },
       "char_gutenberg": {
-        "step": 2.248075,
-        "seq": 2.253496,
-        "wins": 0.7784
+        "step": 2.248074706151061,
+        "seq": 2.2534956697701336,
+        "wins": 0.7783977680350738
       },
       "word_val": {
-        "step": 3.632654,
-        "seq": 4.097765,
-        "wins": 0.9349
+        "step": 3.6326544965850873,
+        "seq": 4.09776463809057,
+        "wins": 0.9349030470914127
       },
       "word_gutenberg": {
-        "step": 4.34224,
-        "seq": 4.805475,
-        "wins": 0.99
+        "step": 4.342239815610654,
+        "seq": 4.805474544858953,
+        "wins": 0.9900358708648864
       }
     },
     "ensemble_shift": {
       "char_val": {
-        "tok_nll": 2.019419,
-        "tok_ppl": 7.5339,
-        "ece": 0.017333
+        "tok_nll": 2.01941856404122,
+        "tok_ppl": 7.533943154461962,
+        "ece": 0.01733272727680235
       },
       "char_gutenberg": {
-        "tok_nll": 2.248075,
-        "tok_ppl": 9.4695,
-        "ece": 0.025612
+        "tok_nll": 2.248074706151061,
+        "tok_ppl": 9.469486729995625,
+        "ece": 0.025611646293629903
       },
       "word_val": {
-        "tok_nll": 3.632654,
-        "tok_ppl": 37.8131,
-        "ece": 0.109989
+        "tok_nll": 3.6326544965850873,
+        "tok_ppl": 37.813058146643485,
+        "ece": 0.1099892676246221
       },
       "word_gutenberg": {
-        "tok_nll": 4.34224,
-        "tok_ppl": 76.8795,
-        "ece": 0.117879
+        "tok_nll": 4.342239815610654,
+        "tok_ppl": 76.87954263829009,
+        "ece": 0.11787942600174528
       }
+    },
+    "gutenberg_reliability": {
+      "char": [
+        {
+          "bin_low": 0.0,
+          "bin_high": 0.1,
+          "count": 16993,
+          "mean_conf": 0.029135039091125355,
+          "mean_acc": 0.2752898252221503,
+          "gap": 0.24615478613102493
+        },
+        {
+          "bin_low": 0.8,
+          "bin_high": 0.9,
+          "count": 20500,
+          "mean_conf": 0.8443672515938876,
+          "mean_acc": 0.6377560975609756,
+          "gap": 0.20661115403291197
+        }
+      ],
+      "word": [
+        {
+          "bin_low": 0.4,
+          "bin_high": 0.5,
+          "count": 12998,
+          "mean_conf": 0.45197549441658463,
+          "mean_acc": 0.7661178642868134,
+          "gap": 0.31414236987022875
+        }
+      ]
     }
   }
 }

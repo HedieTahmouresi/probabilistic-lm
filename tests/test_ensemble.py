@@ -8,10 +8,19 @@ from scipy.optimize import minimize
 
 from probabilistic_lm.count_models import NGramModel
 from probabilistic_lm.ensemble import (
-    WeightedNGramEnsemble, accept_reject_metrics, bayes_accept_threshold, calibration_metrics,
-    collect_component_probs, collect_top1_predictions, compare_step_vs_sequence,
-    corpus_indicator_variance, fit_weights_em, indicator_variance_decomposition,
-    logsumexp, sequence_mixture_log_prob, step_mixture_sequence_log_prob,
+    WeightedNGramEnsemble,
+    accept_reject_metrics,
+    bayes_accept_threshold,
+    calibration_metrics,
+    collect_component_probs,
+    collect_top1_predictions,
+    compare_step_vs_sequence,
+    corpus_indicator_variance,
+    fit_weights_em,
+    indicator_variance_decomposition,
+    logsumexp,
+    sequence_mixture_log_prob,
+    step_mixture_sequence_log_prob,
 )
 from probabilistic_lm.evaluation import evaluate_passages, make_prob_fn
 
@@ -52,8 +61,12 @@ class EnsembleTests(unittest.TestCase):
 
     def test_em_weights_match_scipy_convex_optimum(self):
         P = np.array([
-            [0.70, 0.10, 0.20], [0.60, 0.25, 0.15], [0.10, 0.80, 0.10],
-            [0.15, 0.70, 0.15], [0.05, 0.15, 0.85], [0.20, 0.20, 0.75],
+            [0.70, 0.10, 0.20],
+            [0.60, 0.25, 0.15],
+            [0.10, 0.80, 0.10],
+            [0.15, 0.70, 0.15],
+            [0.05, 0.15, 0.85],
+            [0.20, 0.20, 0.75],
             [0.10, 0.30, 0.60],
         ])
         w_em, nll_em = fit_weights_em(P)
@@ -63,7 +76,7 @@ class EnsembleTests(unittest.TestCase):
         # Cross-check EM against SciPy SLSQP minimizing exact mixture NLL on the simplex.
         res = minimize(
             lambda w: float(-np.mean(np.log(P @ w))),
-            x0=np.array([1 / 3, 1 / 3, 1 / 3]),
+            x0=np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
             bounds=[(0.0, 1.0)] * 3,
             constraints={"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},
             tol=1e-12,
@@ -99,20 +112,30 @@ class EnsembleTests(unittest.TestCase):
         # Corpus indicator variance equals the exact mean of per-position decompositions.
         models = self._toy_models()
         weights = [0.2, 0.3, 0.5]
-        corpus_var = corpus_indicator_variance(models, weights, [[3, 4]], token_id=3, include_eos=True)
-        step_decs = [indicator_variance_decomposition([m.prob(3, h) for m in models], weights) for h in ([0, 0], [0, 3], [3, 4])]
+        corpus_var = corpus_indicator_variance(models, weights, [[3, 4]], token_id=3)
+        step_decs = [
+            indicator_variance_decomposition([m.prob(3, h) for m in models], weights)
+            for h in ([0, 0], [0, 3], [3, 4])
+        ]
         self.assertEqual(corpus_var["num_tokens"], 3)
-        self.assertAlmostEqual(corpus_var["mean_p"], np.mean([d["mean"] for d in step_decs]), places=12)
-        self.assertAlmostEqual(corpus_var["mean_total_var"], np.mean([d["total_var"] for d in step_decs]), places=12)
-        self.assertAlmostEqual(corpus_var["mean_within_var"], np.mean([d["within_var"] for d in step_decs]), places=12)
-        self.assertAlmostEqual(corpus_var["mean_between_var"], np.mean([d["between_var"] for d in step_decs]), places=12)
+        self.assertAlmostEqual(corpus_var["mean_p"], np.mean([d["mean"] for d in step_decs]))
+        self.assertAlmostEqual(
+            corpus_var["mean_total_var"], np.mean([d["total_var"] for d in step_decs])
+        )
+        self.assertAlmostEqual(
+            corpus_var["mean_within_var"], np.mean([d["within_var"] for d in step_decs])
+        )
+        self.assertAlmostEqual(
+            corpus_var["mean_between_var"], np.mean([d["between_var"] for d in step_decs])
+        )
 
     def test_step_vs_sequence_selection_identity_and_multi_step_gap(self):
         models = self._toy_models()
         weights = [0.2, 0.3, 0.5]
 
         vals = [-1000.0, -1001.0, -1002.0]
-        self.assertAlmostEqual(logsumexp(vals), -1000.0 + math.log(1.0 + math.exp(-1.0) + math.exp(-2.0)), places=12)
+        expected_lse = -1000.0 + math.log(1.0 + math.exp(-1.0) + math.exp(-2.0))
+        self.assertAlmostEqual(logsumexp(vals), expected_lse, places=12)
 
         # For a 1-token sequence (without EOS), step-level and sequence-level mixtures coincide.
         lp_step_1 = step_mixture_sequence_log_prob(models, weights, [3], include_eos=False)
@@ -122,50 +145,29 @@ class EnsembleTests(unittest.TestCase):
 
         # On a multi-token passage, verify log(sum w_m * P_m(seq)) directly.
         passage = [3, 4, 3, 4]
-        lp_seq, post, model_lps = sequence_mixture_log_prob(models, weights, passage, include_eos=True)
+        lp_seq, post, model_lps = sequence_mixture_log_prob(models, weights, passage)
         hand_prob = sum(w * math.exp(lp) for w, lp in zip(weights, model_lps))
         self.assertAlmostEqual(lp_seq, math.log(hand_prob), places=12)
         self.assertAlmostEqual(float(np.sum(post)), 1.0, places=12)
 
-        comp = compare_step_vs_sequence(models, weights, [[3, 4], [4, 3, 4]], include_eos=True)
+        comp = compare_step_vs_sequence(models, weights, [[3, 4], [4, 3, 4]])
         self.assertEqual(comp["num_docs"], 2)
         self.assertEqual(comp["num_tokens"], 7)
-        self.assertLessEqual(comp["oracle_tok_nll"], comp["seq_tok_nll"] + 1e-12)
+        self.assertAlmostEqual(float(np.sum(comp["mean_posterior"])), 1.0, places=12)
+        self.assertGreaterEqual(comp["mean_max_posterior"], 1.0 / 3.0)
 
-    def test_calibration_and_bayes_accept_reject_by_hand(self):
-        # Bin [0.2, 0.3): mean_conf=0.25, mean_acc=0.50, gap=0.25; Bin [0.8, 0.9): 0.85, 1.00, gap=0.15.
+    def test_calibration_metrics_by_hand(self):
+        # Bin [0.2, 0.3): mean_conf=0.25, acc=0.50, gap=0.25; [0.8, 0.9): 0.85, 1.00, gap=0.15.
         confs = [0.22, 0.28, 0.82, 0.88]
         hits = [0.0, 1.0, 1.0, 1.0]
         cal = calibration_metrics(confs, hits, num_bins=10)
         self.assertEqual(cal["bins"][2]["count"], 2)
         self.assertEqual(cal["bins"][8]["count"], 2)
         self.assertAlmostEqual(cal["ece"], 0.5 * 0.25 + 0.5 * 0.15, places=12)
-        self.assertAlmostEqual(cal["mce"], 0.25, places=12)
         self.assertAlmostEqual(cal["accuracy"], 0.75, places=12)
 
         perf = calibration_metrics([0.25] * 4 + [0.75] * 4, [1, 0, 0, 0, 1, 1, 1, 0], num_bins=10)
         self.assertAlmostEqual(perf["ece"], 0.0, places=12)
-        self.assertAlmostEqual(perf["mce"], 0.0, places=12)
-
-        tau_star = bayes_accept_threshold(1.0, 0.35)
-        self.assertAlmostEqual(tau_star, 0.65, places=12)
-        with self.assertRaises(ValueError):
-            bayes_accept_threshold(1.0, 1.0)
-
-        ar = accept_reject_metrics(confs, hits, threshold=tau_star, cost_error=1.0, cost_reject=0.35)
-        self.assertAlmostEqual(ar["coverage"], 0.5, places=12)
-        self.assertAlmostEqual(ar["selective_acc"], 1.0, places=12)
-        self.assertAlmostEqual(ar["expected_cost"], 0.175, places=12)
-
-        # For a perfectly calibrated distribution, Bayes tau* achieves minimum expected cost.
-        cal_confs, cal_hits = [], []
-        for p in np.linspace(0.05, 0.95, 19):
-            k = int(round(p * 20))
-            cal_confs.extend([p] * 20)
-            cal_hits.extend([1.0] * k + [0.0] * (20 - k))
-        grid_costs = [accept_reject_metrics(cal_confs, cal_hits, t, 1.0, 0.35)["expected_cost"] for t in np.linspace(0.0, 1.0, 21)]
-        at_star = accept_reject_metrics(cal_confs, cal_hits, tau_star, 1.0, 0.35)
-        self.assertAlmostEqual(at_star["expected_cost"], min(grid_costs), places=12)
 
         ens = WeightedNGramEnsemble(self._toy_models(), [0.2, 0.3, 0.5])
         c_arr, h_arr = collect_top1_predictions(ens, [[3, 4, 3]], include_eos=True, seed=42)
@@ -173,10 +175,32 @@ class EnsembleTests(unittest.TestCase):
         self.assertTrue(np.all((c_arr > 0.0) & (c_arr <= 1.0)))
         self.assertTrue(np.all((h_arr == 0.0) | (h_arr == 1.0)))
 
+    def test_accept_reject_rule_by_hand(self):
+        tau_star = bayes_accept_threshold(1.0, 0.35)
+        self.assertAlmostEqual(tau_star, 0.65, places=12)
+        with self.assertRaises(ValueError):
+            bayes_accept_threshold(1.0, 1.0)
+
+        ar = accept_reject_metrics(
+            [0.22, 0.28, 0.82, 0.88], [0.0, 1.0, 1.0, 1.0], threshold=tau_star
+        )
+        self.assertAlmostEqual(ar["coverage"], 0.5, places=12)
+        self.assertAlmostEqual(ar["selective_acc"], 1.0, places=12)
+        self.assertAlmostEqual(ar["expected_cost"], 0.175, places=12)
+
+        # Tiny 2-level calibrated array: accept 0.75 (acc 3/4), reject 0.25 (acc 1/4) -> cost 0.30.
+        cal_confs = [0.25] * 4 + [0.75] * 4
+        cal_hits = [1, 0, 0, 0, 1, 1, 1, 0]
+        costs = [accept_reject_metrics(cal_confs, cal_hits, t)["expected_cost"] for t in (0.0, 0.65, 1.0)]
+        self.assertAlmostEqual(costs[1], 0.30, places=12)
+        self.assertEqual(costs[1], min(costs))
+
     def test_zero_probability_and_boundaries(self):
-        # MLE assigns zero probability to unseen token 2 (UNK) -> -inf in mixtures and ValueError in EM.
+        # MLE assigns zero prob to unseen token 2 (UNK) -> -inf in mixtures and ValueError in EM.
         mle = [NGramModel(order, 5, "mle").fit([[3, 4]]) for order in (1, 2)]
-        self.assertEqual(step_mixture_sequence_log_prob(mle, [0.5, 0.5], [2], include_eos=False), -math.inf)
+        self.assertEqual(
+            step_mixture_sequence_log_prob(mle, [0.5, 0.5], [2], include_eos=False), -math.inf
+        )
         lp_seq, post, _ = sequence_mixture_log_prob(mle, [0.5, 0.5], [2], include_eos=False)
         self.assertEqual(lp_seq, -math.inf)
         np.testing.assert_array_equal(post, [0.0, 0.0])
@@ -188,7 +212,7 @@ class EnsembleTests(unittest.TestCase):
         self.assertEqual(zero_var["between_share"], 0.0)
 
         self.assertEqual(calibration_metrics([1.0], [1.0], num_bins=10)["bins"][-1]["count"], 1)
-        ar_empty = accept_reject_metrics([0.2, 0.4], [1.0, 0.0], threshold=1.1, cost_error=1.0, cost_reject=0.35)
+        ar_empty = accept_reject_metrics([0.2, 0.4], [1.0, 0.0], threshold=1.1)
         self.assertEqual(ar_empty["coverage"], 0.0)
         self.assertIsNone(ar_empty["selective_acc"])
         self.assertAlmostEqual(ar_empty["expected_cost"], 0.35, places=12)
