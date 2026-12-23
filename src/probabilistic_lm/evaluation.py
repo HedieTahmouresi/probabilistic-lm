@@ -10,81 +10,67 @@ from probabilistic_lm.softmax_bigram import SoftmaxBigramModel
 from probabilistic_lm.tokenization import BOS_ID, EOS_ID, UNK_ID
 
 
-def _make_ngram_lookup(model):
-    """Return (key_fn, vec_fn) with a per-call LRU cache for an NGramModel."""
+def _ngram_prob_cache(model):
+    """Return (key_fn, probs_for_key) with a bounded LRU cache for one NGramModel."""
+    # All unseen contexts share the same uniform fallback distribution over valid targets.
     unseen = np.zeros(model.vocab_size, dtype=float)
     unseen[EOS_ID:] = 1.0 / model.num_targets
     cache_size = 4096 if model.vocab_size <= 256 else 2048
 
     @lru_cache(maxsize=cache_size)
-    def vec_fn(key):
-        if key is None:
-            return unseen
-        total = model.context_totals[key]
-        denom = total + model.num_targets * model.pseudocount
-        probs = np.zeros(model.vocab_size, dtype=float)
-        probs[EOS_ID:] = model.pseudocount / denom
-        for tid, count in model.counts[key].items():
-            probs[tid] = (count + model.pseudocount) / denom
-        return probs
+    def probs_for_key(key):
+        return unseen if key is None else model.predict_probs(key)
 
     def key_fn(history):
         ctx = model.active_context(history)
         return ctx if ctx in model.context_totals else None
 
-    return key_fn, vec_fn
+    return key_fn, probs_for_key
 
 
-def _make_lookup(model):
-    """Return (key_fn, vec_fn, cache_size) for cacheable models, or None for plain callables."""
+def _context_prob_lookup(model):
+    """Return (key_fn, probs_for_key, cache_size) for cacheable models, else None."""
     if isinstance(model, NGramModel):
-        key_fn, vec_fn = _make_ngram_lookup(model)
-        return key_fn, vec_fn, (4096 if model.vocab_size <= 256 else 2048)
+        key_fn, probs_for_key = _ngram_prob_cache(model)
+        cache_size = 4096 if model.vocab_size <= 256 else 2048
+        return key_fn, probs_for_key, cache_size
 
     if isinstance(model, SoftmaxBigramModel):
         rows = model.predict_probs()
         return (lambda history: history[-1] if history else BOS_ID), (lambda ctx: rows[ctx]), len(rows)
 
-    if hasattr(model, "models") and hasattr(model, "weights"):
-        # Use cached dense vectors for high-fan-out contexts (e.g. unigram or bigram after space)
-        # and sparse count updates for narrow contexts.
-        comps = [(_make_ngram_lookup(m), float(w), m) for w, m in zip(model.weights, model.models) if w > 0.0]
+    if (hasattr(model, "models") and hasattr(model, "weights")
+            and all(isinstance(m, NGramModel) for m in model.models)):
+        comps = [
+            (float(w), *_ngram_prob_cache(m))
+            for w, m in zip(model.weights, model.models)
+            if w > 0.0
+        ]
+        cache_size = 4096 if model.vocab_size <= 256 else 2048
 
-        def mix_vec(keys):
+        def mix_for_keys(keys):
             probs = np.zeros(model.vocab_size, dtype=float)
-            floor = 0.0
-            for ((_, vec_fn), w, m), key in zip(comps, keys):
-                if key is None:
-                    floor += w / m.num_targets
-                elif len(m.counts[key]) > 64:
-                    probs += w * vec_fn(key)
-                else:
-                    denom = m.context_totals[key] + m.num_targets * m.pseudocount
-                    floor += w * m.pseudocount / denom
-                    scale = w / denom
-                    for tid, count in m.counts[key].items():
-                        probs[tid] += count * scale
-            if floor > 0.0:
-                probs[EOS_ID:] += floor
+            for (w, _, probs_fn), key in zip(comps, keys):
+                probs += w * probs_fn(key)
             return probs
 
         def ens_key(history):
-            return tuple(key_fn(history) for (key_fn, _), _, _ in comps)
+            return tuple(key_fn(history) for _, key_fn, _ in comps)
 
-        return ens_key, mix_vec, (4096 if model.vocab_size <= 256 else 2048)
+        return ens_key, mix_for_keys, cache_size
 
     return None
 
 
 def make_prob_fn(model):
     """Wrap an NGramModel, SoftmaxBigramModel, ensemble, or callable into next_probs(history)."""
-    lookup = _make_lookup(model)
+    lookup = _context_prob_lookup(model)
     if lookup is not None:
-        key_fn, vec_fn, cache_size = lookup
+        key_fn, probs_for_key, cache_size = lookup
         if isinstance(model, (NGramModel, SoftmaxBigramModel)):
-            return lambda history: vec_fn(key_fn(history))
-        cached_vec = lru_cache(maxsize=cache_size)(vec_fn)
-        return lambda history: cached_vec(key_fn(history))
+            return lambda history: probs_for_key(key_fn(history))
+        cached_probs = lru_cache(maxsize=cache_size)(probs_for_key)
+        return lambda history: cached_probs(key_fn(history))
     if callable(model):
         return model
     raise TypeError(f"Unsupported model type: {type(model).__name__}")
@@ -146,87 +132,42 @@ def bits_per_byte(total_bits, raw_passages, encoded_passages, vocab):
     return total_bits / total_bytes
 
 
-def _dist_stats(probs, top_k):
+def _dist_summary(probs, top_k):
+    """Precompute per-context quantities shared across repeated visits to the same context."""
     arr = np.asarray(probs, dtype=float)
     sum_p2 = float(np.sum(arr * arr))
-    hi = arr[arr >= 0.01]
-    if len(hi) >= top_k:
-        hi.sort()
-        max_p = float(hi[-1])
-        kth_p = float(hi[-top_k])
-        n_gt = int(np.sum(hi > kth_p))
-        n_eq = int(np.sum(hi == kth_p))
-    else:
-        max_p = float(np.max(arr))
-        kth_p = float(np.partition(arr, -top_k)[-top_k]) if top_k < len(arr) else float(np.min(arr))
-        n_gt = int(np.sum(arr > kth_p))
-        n_eq = int(np.sum(arr == kth_p))
+    max_p = float(np.max(arr))
     best_ids = np.flatnonzero(arr == max_p)
+    kth_p = float(np.partition(arr, -top_k)[-top_k]) if top_k < len(arr) else float(np.min(arr))
+    n_gt = int(np.sum(arr > kth_p))
+    n_eq = int(np.sum(arr == kth_p))
     kth_credit = 1.0 if n_gt + n_eq <= top_k else (top_k - n_gt) / n_eq
-    return arr, None, sum_p2, max_p, best_ids, kth_p, kth_credit
+    return {
+        "probs": arr,
+        "sum_p2": sum_p2,
+        "max_p": max_p,
+        "best_ids": best_ids,
+        "kth_p": kth_p,
+        "kth_credit": kth_credit,
+    }
 
 
-def _make_ngram_stats_fn(model, top_k):
-    """Build a cached sparse scorer for NGramModel (avoids allocating dense V-vectors per context)."""
-    num_targets = model.num_targets
-    unseen_p = 1.0 / num_targets
-    unseen_best = np.arange(EOS_ID, model.vocab_size)
-    unseen_kth_credit = min(1.0, top_k / num_targets)
-
-    @lru_cache(maxsize=16384)
-    def stats_for_key(key):
-        if key is None:
-            return None, unseen_p, unseen_p, unseen_p, unseen_best, unseen_p, unseen_kth_credit
-        counts = model.counts[key]
-        total = model.context_totals[key]
-        denom = total + num_targets * model.pseudocount
-        p_base = model.pseudocount / denom
-        probs_map = {tid: (c + model.pseudocount) / denom for tid, c in counts.items()}
-        n_seen = len(probs_map)
-        sum_p2 = (num_targets - n_seen) * (p_base ** 2) + sum(p * p for p in probs_map.values())
-
-        vals = sorted(probs_map.values(), reverse=True)
-        max_p = vals[0]
-        best_ids = np.array(sorted(tid for tid, p in probs_map.items() if p == max_p))
-        if top_k <= n_seen:
-            kth_p = vals[top_k - 1]
-            n_gt = sum(1 for p in vals if p > kth_p)
-            n_eq = sum(1 for p in vals if p == kth_p)
-        elif n_seen < num_targets:
-            kth_p = p_base
-            n_gt = n_seen
-            n_eq = (model.vocab_size if p_base == 0.0 else num_targets) - n_seen
-        else:
-            kth_p, n_gt, n_eq = 0.0, n_seen, 1
-        kth_credit = 1.0 if n_gt + n_eq <= top_k else (top_k - n_gt) / n_eq
-        return probs_map, p_base, sum_p2, max_p, best_ids, kth_p, kth_credit
-
-    def stats_fn(history):
-        ctx = model.active_context(history)
-        return stats_for_key(ctx if ctx in model.context_totals else None)
-
-    return stats_fn
-
-
-def _make_stats_fn(model, top_k):
-    if isinstance(model, NGramModel):
-        return _make_ngram_stats_fn(model, top_k)
-
-    lookup = _make_lookup(model)
+def _make_summary_fn(model, top_k):
+    lookup = _context_prob_lookup(model)
     if lookup is None:
         prob_fn = make_prob_fn(model)
-        return lambda history: _dist_stats(prob_fn(history), top_k)
+        return lambda history: _dist_summary(prob_fn(history), top_k)
 
-    key_fn, vec_fn, cache_size = lookup
+    key_fn, probs_for_key, cache_size = lookup
 
     @lru_cache(maxsize=cache_size)
-    def stats_for_key(key):
-        return _dist_stats(vec_fn(key), top_k)
+    def summary_for_key(key):
+        return _dist_summary(probs_for_key(key), top_k)
 
-    return lambda history: stats_for_key(key_fn(history))
+    return lambda history: summary_for_key(key_fn(history))
 
 
-def _score_passage(stats_fn, passage, ctx_len, top_k, include_eos,
+def _score_passage(summary_fn, passage, ctx_len, include_eos,
                    rng=None, top1_confs=None, top1_correct=None):
     seq = [BOS_ID] * ctx_len + list(passage)
     if include_eos:
@@ -235,27 +176,23 @@ def _score_passage(stats_fn, passage, ctx_len, top_k, include_eos,
     nll_sum = bits_sum = brier_sum = 0.0
     top1_hits = topk_hits = 0.0
     for i in range(ctx_len, len(seq)):
-        probs, p_base, sum_p2, max_p, best_ids, kth_p, kth_credit = stats_fn(seq[i - ctx_len : i])
+        s = summary_fn(seq[i - ctx_len : i])
         target = seq[i]
-        if p_base is None:
-            p_y = float(probs[target])
-        elif probs is None:
-            p_y = 0.0 if target == BOS_ID else p_base
-        else:
-            p_y = 0.0 if target == BOS_ID else probs.get(target, p_base)
+        p_y = float(s["probs"][target])
 
         nll_sum += nll_from_prob(p_y)
         bits_sum += cross_entropy_from_prob(p_y)
-        top1_hits += 1.0 / len(best_ids) if p_y == max_p else 0.0
-        if p_y > kth_p:
+        top1_hits += 1.0 / len(s["best_ids"]) if p_y == s["max_p"] else 0.0
+        if p_y > s["kth_p"]:
             topk_hits += 1.0
-        elif p_y == kth_p:
-            topk_hits += kth_credit
-        brier_sum += sum_p2 - 2.0 * p_y + 1.0
+        elif p_y == s["kth_p"]:
+            topk_hits += s["kth_credit"]
+        brier_sum += s["sum_p2"] - 2.0 * p_y + 1.0
 
         if rng is not None:
+            best_ids = s["best_ids"]
             pred_id = int(best_ids[0]) if len(best_ids) == 1 else int(rng.choice(best_ids))
-            top1_confs.append(max_p)
+            top1_confs.append(s["max_p"])
             top1_correct.append(1.0 if pred_id == target else 0.0)
 
     return {
@@ -292,7 +229,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
     if require_bpb and not bpb_valid:
         raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
 
-    stats_fn = _make_stats_fn(model, top_k)
+    summary_fn = _make_summary_fn(model, top_k)
     if context_len is None:
         context_len = model.order - 1 if hasattr(model, "order") else 1
 
@@ -308,7 +245,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
         if not passage:
             continue
         totals = _score_passage(
-            stats_fn, passage, context_len, top_k, include_eos,
+            summary_fn, passage, context_len, include_eos,
             rng=rng, top1_confs=top1_confs, top1_correct=top1_correct,
         )
         n_steps = totals["num_tokens"]

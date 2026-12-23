@@ -176,9 +176,6 @@ def sequence_mixture_log_prob(models, weights, passage, include_eos=True):
 
 def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True):
     """Compare step-level vs. sequence-level model mixtures across passages."""
-    w = np.asarray(weights, dtype=float)
-    w_list = [float(x) for x in w]
-    ctx_len = max(m.order for m in models) - 1
     tot_tokens = 0
     step_nll_sum = seq_nll_sum = oracle_nll_sum = 0.0
     model_nll_sums = np.zeros(len(models), dtype=float)
@@ -187,24 +184,9 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
     for passage in encoded_passages:
         if not passage:
             continue
-        seq = [BOS_ID] * ctx_len + list(passage) + ([EOS_ID] if include_eos else [])
-        n_steps = len(seq) - ctx_len
-        lp_step = 0.0
-        model_lps = np.zeros(len(models), dtype=float)
-        for i in range(ctx_len, len(seq)):
-            hist, target = seq[i - ctx_len : i], seq[i]
-            ps = [m.prob(target, hist) for m in models]
-            p_mix = sum(wm * pm for wm, pm in zip(w_list, ps))
-            lp_step = -math.inf if p_mix <= 0.0 else lp_step + math.log(p_mix)
-            for j, pm in enumerate(ps):
-                model_lps[j] = -math.inf if pm <= 0.0 else model_lps[j] + math.log(pm)
-
-        log_terms = np.array([
-            math.log(wm) + lp if (wm > 0.0 and math.isfinite(lp)) else -math.inf
-            for wm, lp in zip(w_list, model_lps)
-        ])
-        lp_seq = logsumexp(log_terms)
-        post = np.exp(log_terms - lp_seq) if math.isfinite(lp_seq) else np.zeros(len(models), dtype=float)
+        n_steps = len(passage) + (1 if include_eos else 0)
+        lp_step = step_mixture_sequence_log_prob(models, weights, passage, include_eos=include_eos)
+        lp_seq, post, model_lps = sequence_mixture_log_prob(models, weights, passage, include_eos=include_eos)
         lp_oracle = float(np.max(model_lps))
 
         tot_tokens += n_steps
@@ -214,8 +196,10 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
         model_nll_sums += -model_lps
         posteriors.append(post)
         per_doc.append({
-            "num_tokens": n_steps, "step_nll": -lp_step / n_steps,
-            "seq_nll": -lp_seq / n_steps, "oracle_nll": -lp_oracle / n_steps,
+            "num_tokens": n_steps,
+            "step_nll": -lp_step / n_steps,
+            "seq_nll": -lp_seq / n_steps,
+            "oracle_nll": -lp_oracle / n_steps,
             "gap_seq_minus_step": 0.0 if lp_seq == lp_step else (lp_step - lp_seq) / n_steps,
             "posterior": post.tolist(),
         })
@@ -225,7 +209,8 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
 
     post_arr = np.asarray(posteriors, dtype=float)
     return {
-        "num_docs": len(per_doc), "num_tokens": tot_tokens,
+        "num_docs": len(per_doc),
+        "num_tokens": tot_tokens,
         "step_tok_nll": step_nll_sum / tot_tokens,
         "seq_tok_nll": seq_nll_sum / tot_tokens,
         "oracle_tok_nll": oracle_nll_sum / tot_tokens,
@@ -336,26 +321,5 @@ def accept_reject_metrics(confidences, correct, threshold, cost_error=1.0, cost_
 
 def sweep_thresholds(confidences, correct, thresholds, cost_error=1.0, cost_reject=0.35):
     """Evaluate accept_reject_metrics across a grid of thresholds and return (rows, best_row)."""
-    conf = np.asarray(confidences, dtype=float)
-    corr = np.asarray(correct, dtype=float)
-    n = len(conf)
-    order = np.argsort(conf)
-    conf_s = conf[order]
-    corr_cum = np.concatenate(([0.0], np.cumsum(corr[order])))
-    always_acc = float(cost_error * (1.0 - corr_cum[-1] / n))
-    always_rej = float(cost_reject)
-
-    rows = []
-    for t in thresholds:
-        idx = int(np.searchsorted(conf_s, t, side="left"))
-        n_acc = n - idx
-        n_corr = float(corr_cum[-1] - corr_cum[idx])
-        cov = n_acc / n
-        sel_acc = n_corr / n_acc if n_acc > 0 else None
-        exp_cost = ((n - n_acc) * cost_reject + (n_acc - n_corr) * cost_error) / n
-        rows.append({
-            "threshold": float(t), "coverage": cov, "reject_rate": 1.0 - cov,
-            "selective_acc": sel_acc, "selective_err": None if sel_acc is None else 1.0 - sel_acc,
-            "expected_cost": exp_cost, "always_accept_cost": always_acc, "always_reject_cost": always_rej,
-        })
+    rows = [accept_reject_metrics(confidences, correct, t, cost_error, cost_reject) for t in thresholds]
     return rows, min(rows, key=lambda r: r["expected_cost"])
