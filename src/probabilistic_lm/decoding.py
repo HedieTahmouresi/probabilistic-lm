@@ -54,7 +54,7 @@ def top_k_probs(probs, k):
     if k < 1:
         raise ValueError("k must be at least 1")
     arr = np.asarray(probs, dtype=float)
-    keep = np.argsort(-arr, kind="stable")[: min(k, len(arr))]
+    keep = np.argsort(-arr, kind="stable")[:k]
     filtered = np.zeros_like(arr)
     filtered[keep] = arr[keep]
     total = filtered.sum()
@@ -75,7 +75,12 @@ def top_p_probs(probs, p):
         return arr / total
     order = np.argsort(-arr, kind="stable")
     cum = np.cumsum(arr[order])
-    cutoff = min(int(np.searchsorted(cum, p - 1e-12, side="left")), len(order) - 1)
+    cutoff = len(order) - 1
+    for idx, mass in enumerate(cum):
+        # Tiny tolerance for float sums like 0.7 + 0.2 == 0.8999999999999999.
+        if mass >= p - 1e-12:
+            cutoff = idx
+            break
     keep = order[: cutoff + 1]
     filtered = np.zeros_like(arr)
     filtered[keep] = arr[keep]
@@ -85,10 +90,22 @@ def top_p_probs(probs, p):
     return filtered / total
 
 
+def pick_greedy_id(scores, rng=None):
+    """Pick the highest-scoring token ID, breaking ties by lowest ID or uniformly via rng."""
+    arr = np.asarray(scores, dtype=float)
+    if not np.any(np.isfinite(arr)):
+        raise ValueError("No allowed tokens available to decode")
+    if rng is None:
+        return int(np.argmax(arr))
+    best = np.flatnonzero(arr == arr.max())
+    return int(best[0]) if len(best) == 1 else int(rng.choice(best))
+
+
 def greedy_decode(model, prompt_ids, max_new_tokens, min_new_tokens=0,
-                  stop_on_eos=True, ban_bos=True, ban_unk=True):
+                  stop_on_eos=True, ban_bos=True, ban_unk=True, seed=None):
     """Pick the single highest-probability allowed token at each step."""
     logit_fn = make_logit_fn(model)
+    rng = np.random.default_rng(seed) if seed is not None else None
     history = list(prompt_ids)
     generated, total_log_prob = [], 0.0
 
@@ -96,10 +113,8 @@ def greedy_decode(model, prompt_ids, max_new_tokens, min_new_tokens=0,
         raw_logits = np.asarray(logit_fn(history), dtype=float)
         raw_log_p = log_softmax(raw_logits)
         masked = mask_logits(raw_log_p, step, min_new_tokens, ban_bos, ban_unk)
-        if not np.any(np.isfinite(masked)):
-            raise ValueError("No allowed tokens available to decode")
 
-        next_id = int(np.argmax(masked))
+        next_id = pick_greedy_id(masked, rng=rng)
         generated.append(next_id)
         history.append(next_id)
         total_log_prob += float(raw_log_p[next_id])
@@ -190,22 +205,18 @@ def sample_decode(model, prompt_ids, max_new_tokens, temperature=1.0, top_k=None
 
 
 def random_sample_decode(model, prompt_ids, max_new_tokens, seed=42, **kwargs):
-    """Sample directly from the untempered model distribution (T = 1)."""
     return sample_decode(model, prompt_ids, max_new_tokens, temperature=1.0, seed=seed, **kwargs)
 
 
 def temperature_sample_decode(model, prompt_ids, max_new_tokens, temperature=1.0, seed=42, **kwargs):
-    """Sample after scaling logits by 1 / temperature."""
     return sample_decode(model, prompt_ids, max_new_tokens, temperature=temperature, seed=seed, **kwargs)
 
 
 def top_k_decode(model, prompt_ids, max_new_tokens, k=10, temperature=1.0, seed=42, **kwargs):
-    """Sample from the top-k highest-probability tokens."""
     return sample_decode(model, prompt_ids, max_new_tokens, temperature=temperature, top_k=k, seed=seed, **kwargs)
 
 
 def top_p_decode(model, prompt_ids, max_new_tokens, p=0.9, temperature=1.0, seed=42, **kwargs):
-    """Sample from the smallest nucleus of tokens whose cumulative probability reaches p."""
     return sample_decode(model, prompt_ids, max_new_tokens, temperature=temperature, top_p=p, seed=seed, **kwargs)
 
 

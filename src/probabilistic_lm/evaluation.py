@@ -78,9 +78,9 @@ def is_lossless(encoded_passages, raw_passages, vocab):
         return False
 
 
-def bits_per_byte(total_bits, raw_passages, encoded_passages=None, vocab=None):
+def bits_per_byte(total_bits, raw_passages, encoded_passages, vocab):
     """Compute total cross-entropy bits divided by total raw UTF-8 bytes."""
-    if encoded_passages is not None and not is_lossless(encoded_passages, raw_passages, vocab):
+    if not is_lossless(encoded_passages, raw_passages, vocab):
         raise ValueError("BPB requires lossless tokenization with zero <UNK> tokens")
     total_bytes = sum(len(text.encode("utf-8")) for text in raw_passages)
     if total_bytes == 0:
@@ -145,7 +145,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
 
     tot_tokens = 0
     tot_nll = tot_bits = tot_top1 = tot_topk = tot_brier = 0.0
-    per_doc, used_raw = [], []
+    per_doc, used_raw, used_encoded = [], [], []
 
     for idx, passage in enumerate(encoded_passages):
         if not passage:
@@ -162,6 +162,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
         raw_text = raw_passages[idx] if raw_passages is not None else None
         if raw_text is not None:
             used_raw.append(raw_text)
+            used_encoded.append(passage)
         doc_nll = totals["nll_sum"] / n_steps
         per_doc.append({
             "num_tokens": n_steps,
@@ -169,7 +170,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
             "nll": doc_nll,
             "cross_entropy": totals["bits_sum"] / n_steps,
             "perplexity": perplexity(doc_nll),
-            "bpb": bits_per_byte(totals["bits_sum"], [raw_text]) if bpb_valid else None,
+            "bpb": bits_per_byte(totals["bits_sum"], [raw_text], [passage], vocab) if bpb_valid else None,
             "top1_acc": totals["top1_hits"] / n_steps,
             "topk_acc": totals["topk_hits"] / n_steps,
             "brier": totals["brier_sum"] / n_steps,
@@ -183,7 +184,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
         "nll": token_nll,
         "cross_entropy": tot_bits / tot_tokens,
         "perplexity": perplexity(token_nll),
-        "bpb": bits_per_byte(tot_bits, used_raw) if bpb_valid else None,
+        "bpb": bits_per_byte(tot_bits, used_raw, used_encoded, vocab) if bpb_valid else None,
         "top1_acc": tot_top1 / tot_tokens,
         "topk_acc": tot_topk / tot_tokens,
         "brier": tot_brier / tot_tokens,

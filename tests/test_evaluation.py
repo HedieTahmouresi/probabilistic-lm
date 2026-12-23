@@ -201,7 +201,40 @@ class EvaluationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate_passages(mle, [[]])
         with self.assertRaises(ValueError):
-            bits_per_byte(1.0, [""])
+            bits_per_byte(1.0, [""], [[]], vocab)
+        with self.assertRaises(ValueError):
+            bits_per_byte(1.0, ["ab"], train_enc, None)
+
+    def test_cross_section_bos_and_target_count_consistency(self):
+        raw = ["ab", "ba", "aba"]
+        vocab = Vocabulary.from_passages([tokenize_chars(p) for p in raw])
+        enc = [vocab.encode(tokenize_chars(p)) for p in raw]
+        expected_targets = sum(len(p) + 1 for p in enc)
+
+        ngram = NGramModel(order=2, vocab_size=len(vocab), estimator="bayesian", alpha=0.5).fit(enc)
+        xs, ys = extract_bigram_pairs(enc)
+        counts = bigram_count_matrix(xs, ys, len(vocab))
+        sm = SoftmaxBigramModel(len(vocab))
+        sm.fit_gd(counts, lr=1.0, num_steps=15)
+
+        p_ng = make_prob_fn(ngram)([enc[0][0]])
+        p_sm = make_prob_fn(sm)([enc[0][0]])
+        for dist in (p_ng, p_sm):
+            self.assertEqual(len(dist), len(vocab))
+            self.assertTrue(np.all(dist >= 0.0))
+            self.assertAlmostEqual(float(np.sum(dist)), 1.0, places=12)
+        self.assertEqual(p_ng[BOS_ID], 0.0)
+        self.assertGreaterEqual(p_sm[BOS_ID], 0.0)
+
+        eval_ng = evaluate_passages(ngram, enc, include_eos=True)
+        eval_sm = evaluate_passages(sm, enc, include_eos=True)
+        self.assertEqual(len(ys), expected_targets)
+        self.assertEqual(eval_ng["num_tokens"], expected_targets)
+        self.assertEqual(eval_sm["num_tokens"], expected_targets)
+
+        ng_nll = -sum(ngram.sequence_log_prob(p, include_eos=True) for p in enc) / expected_targets
+        self.assertAlmostEqual(eval_ng["token_level"]["nll"], ng_nll, places=12)
+        self.assertAlmostEqual(eval_sm["token_level"]["nll"], sm.evaluate_nll(xs, ys), places=12)
 
     def test_tf_vs_ar_step0_equality_and_unigram_invariance(self):
         # Distance metrics by hand and cross-checked against SciPy (note jensenshannon returns sqrt(JSD)).

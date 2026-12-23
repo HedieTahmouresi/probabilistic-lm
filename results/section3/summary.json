@@ -25,8 +25,8 @@
     "small_v5_max_abs_err": 2.1944582435928783e-11,
     "small_v5_max_rel_err": 3.4033793576676728e-09,
     "char_v68_checked_coords": 12,
-    "char_v68_max_abs_err": 4.131909651200532e-11,
-    "char_v68_max_rel_err": 0.001272930101916369
+    "char_v68_max_abs_err": 4.246498047439566e-11,
+    "char_v68_max_rel_err": 0.0006596688464043726
   },
   "hessian_global_bounds": {
     "character": {
@@ -103,8 +103,7 @@
       "passes": 1000,
       "updates": 1000,
       "final_train_nll": 2.4823204938942687,
-      "final_val_nll": 2.514992284770343,
-      "elapsed_sec": 0.7875516259991855
+      "final_val_nll": 2.514992284770343
     },
     {
       "tokenizer": "character",
@@ -114,8 +113,7 @@
       "passes": 5,
       "updates": 72970,
       "final_train_nll": 2.459089432274798,
-      "final_val_nll": 2.4969416132163826,
-      "elapsed_sec": 13.579458231000899
+      "final_val_nll": 2.4969416132163826
     },
     {
       "tokenizer": "character",
@@ -125,8 +123,7 @@
       "passes": 5,
       "updates": 9125,
       "final_train_nll": 2.4678385622993058,
-      "final_val_nll": 2.5039015282741284,
-      "elapsed_sec": 9.97133471699999
+      "final_val_nll": 2.5039015282741284
     },
     {
       "tokenizer": "character",
@@ -136,8 +133,7 @@
       "passes": 5,
       "updates": 1145,
       "final_train_nll": 2.5005372435641817,
-      "final_val_nll": 2.532529504708048,
-      "elapsed_sec": 12.456073045999801
+      "final_val_nll": 2.532529504708048
     },
     {
       "tokenizer": "word",
@@ -147,8 +143,7 @@
       "passes": 400,
       "updates": 400,
       "final_train_nll": 3.8237357002662278,
-      "final_val_nll": 3.6119985508435377,
-      "elapsed_sec": 24.27273748100015
+      "final_val_nll": 3.6119985508435377
     },
     {
       "tokenizer": "word",
@@ -158,8 +153,7 @@
       "passes": 3,
       "updates": 18036,
       "final_train_nll": 3.150976934903057,
-      "final_val_nll": 2.9964005672133793,
-      "elapsed_sec": 38.71020390400008
+      "final_val_nll": 2.9964005672133793
     },
     {
       "tokenizer": "word",
@@ -169,8 +163,7 @@
       "passes": 3,
       "updates": 2256,
       "final_train_nll": 3.3952807060341494,
-      "final_val_nll": 3.2066338068301175,
-      "elapsed_sec": 58.899606684999526
+      "final_val_nll": 3.2066338068301175
     },
     {
       "tokenizer": "word",
@@ -180,8 +173,7 @@
       "passes": 3,
       "updates": 282,
       "final_train_nll": 3.9921975231045517,
-      "final_val_nll": 3.7837806683372963,
-      "elapsed_sec": 58.83197277799991
+      "final_val_nll": 3.7837806683372963
     }
   ],
   "mle_comparison": {

@@ -14,6 +14,7 @@ from probabilistic_lm.decoding import (
     greedy_decode,
     logits_to_probs,
     make_logit_fn,
+    pick_greedy_id,
     random_sample_decode,
     sample_decode,
     temperature_sample_decode,
@@ -248,6 +249,39 @@ class DecodingTests(unittest.TestCase):
                 )
                 self.assertEqual(b_seq, g_seq)
                 self.assertAlmostEqual(b_lp, g_lp, places=12)
+
+    def test_pick_greedy_id_and_seeded_greedy_ties(self):
+        tied = np.array([-np.inf, -1.0, -1.0, -2.0])
+        self.assertEqual(pick_greedy_id(tied), 1)
+
+        picks_a = [pick_greedy_id(tied, rng=np.random.default_rng(s)) for s in range(20)]
+        picks_b = [pick_greedy_id(tied, rng=np.random.default_rng(s)) for s in range(20)]
+        self.assertEqual(picks_a, picks_b)
+        self.assertEqual(set(picks_a), {1, 2})
+
+        unique = np.array([-np.inf, -2.0, -0.5, -1.0])
+        self.assertEqual(pick_greedy_id(unique), 2)
+        self.assertEqual(pick_greedy_id(unique, rng=np.random.default_rng(0)), 2)
+
+        with self.assertRaises(ValueError):
+            pick_greedy_id(np.array([-np.inf, -np.inf]))
+
+        # Vocab size 5 (BOS=0, EOS=1, UNK=2, A=3, B=4): A and B have identical logits.
+        def tied_logits(_history):
+            return np.array([-5.0, -5.0, -5.0, 0.0, 0.0])
+
+        det_seq, _ = greedy_decode(tied_logits, [BOS_ID], max_new_tokens=12, min_new_tokens=12)
+        self.assertEqual(det_seq, [3] * 12)
+
+        rand_a, lp_a = greedy_decode(
+            tied_logits, [BOS_ID], max_new_tokens=12, min_new_tokens=12, seed=7
+        )
+        rand_b, lp_b = greedy_decode(
+            tied_logits, [BOS_ID], max_new_tokens=12, min_new_tokens=12, seed=7
+        )
+        self.assertEqual(rand_a, rand_b)
+        self.assertAlmostEqual(lp_a, lp_b, places=12)
+        self.assertEqual(set(rand_a), {3, 4})
 
 
 if __name__ == "__main__":

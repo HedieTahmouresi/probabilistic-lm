@@ -1,10 +1,10 @@
 # Probabilistic Language Model from Scratch
 
-This repository contains a from-scratch Python and NumPy implementation of probabilistic language models, built across eight sections: tokenization and corpus statistics, statistical n-gram models, a trainable Softmax bigram, decoding methods, evaluation metrics, Monte Carlo estimation, ensembling under distribution shift, and statistical validation.
+This repository contains a from-scratch Python and NumPy implementation of probabilistic language models across eight sections: tokenization and corpus statistics, statistical n-gram models, a trainable Softmax bigram, decoding methods, evaluation metrics, Monte Carlo estimation, ensembling under distribution shift, and statistical validation.
 
 ## Setup
 
-Create a Python 3.12 virtual environment, install dependencies, and run the tests from the repository root:
+Create a Python 3.12 virtual environment, install dependencies, and run the test suite from the repository root:
 
 ```sh
 python3.12 -m venv .venv
@@ -21,7 +21,7 @@ I use two English text corpora stored under `data/raw/`:
 | Tiny Shakespeare | Main train / validation / test corpus | 1,115,394 bytes (40,000 lines) | `karpathy/char-rnn` commit `370cbcd448eb7daf32f21a6be560b70e0b33c4e3` |
 | *Pride and Prejudice* | Non-dramatic distribution-shift corpus (Section 7) | 738,046 bytes (14,537 lines) | Project Gutenberg ebook #1342 (UTF-8) |
 
-To re-download both raw files and check their SHA-256 hashes:
+To re-download both raw files and verify their SHA-256 hashes:
 
 ```sh
 mkdir -p data/raw
@@ -30,15 +30,15 @@ curl -fSL 'https://www.gutenberg.org/files/1342/1342-0.txt' -o data/raw/pride-an
 sha256sum -c data/SHA256SUMS
 ```
 
-When loading *Pride and Prejudice*, `load_gutenberg_text` removes the `*** START OF ... ***` header and `*** END OF ... ***` footer so only the book text is evaluated.
+When loading *Pride and Prejudice*, `load_gutenberg_text` strips the `*** START OF ... ***` header and `*** END OF ... ***` footer so only the novel text is evaluated.
 
 ## Project Layout
 
-- `src/probabilistic_lm/` — core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, ...).
-- `tests/` — small hand-checked unit tests for each module.
-- `experiments/` — one runnable script per section (`sec01_tokenization.py`, ...).
-- `results/` — saved tables, JSON summaries, and plots (`results/section1/`, ...).
-- `report.md` — experiment write-ups, figures, and analysis.
+- `src/probabilistic_lm/`: core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, `softmax_bigram.py`, `decoding.py`, `evaluation.py`, `context_shift.py`).
+- `tests/`: hand-checked unit tests for each module.
+- `experiments/`: one runnable script per section (`sec01_tokenization.py` through `sec05_evaluation.py`).
+- `results/`: saved tables, JSON summaries, and plots (`results/section1/` through `results/section5/`).
+- `report.md`: experiment write-ups, figures, and analysis.
 
 ## Running Experiments
 
@@ -48,7 +48,7 @@ Section 1 (tokenization, corpus statistics, mutual information across lags, and 
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec01_tokenization.py
 ```
 
-Section 2 (18-combination n-gram comparison, prior & data-size sweeps, rare tokens, and frozen vs. adaptive Bayesian prediction):
+Section 2 (18-combination n-gram comparison, prior and data-size sweeps, rare tokens, and frozen vs. adaptive Bayesian prediction):
 
 ```sh
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec02_ngrams.py

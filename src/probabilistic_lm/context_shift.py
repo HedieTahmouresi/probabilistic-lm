@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from probabilistic_lm.count_models import NGramModel
-from probabilistic_lm.decoding import top_p_probs
+from probabilistic_lm.decoding import pick_greedy_id, top_p_probs
 from probabilistic_lm.evaluation import brier_score_step, make_prob_fn, nll_from_prob, top_k_accuracy_step
 from probabilistic_lm.statistics import entropy, token_probabilities
 from probabilistic_lm.tokenization import BOS_ID, EOS_ID, UNK_ID
@@ -51,8 +51,7 @@ def _pick_ar_token(probs, mode, top_p, rng):
 
     if mode == "greedy":
         # Break exact ties uniformly at random instead of favoring low frequency-sorted IDs.
-        best = np.flatnonzero(masked == masked.max())
-        return int(best[0]) if len(best) == 1 else int(rng.choice(best))
+        return pick_greedy_id(masked, rng=rng)
     masked = masked / total
     if mode == "top_p":
         masked = top_p_probs(masked, top_p)

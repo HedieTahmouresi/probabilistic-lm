@@ -55,6 +55,8 @@ class SoftmaxBigramModel:
 
     def __init__(self, vocab_size):
         self.vocab_size = vocab_size
+        # Keep all V columns (including <BOS>) to match the V x V logit spec, keep all V^2
+        # logits finite under label smoothing, and form the full V^2 x V^2 Hessian (unlike NGramModel).
         self.W = np.zeros((vocab_size, vocab_size), dtype=float)
 
     def predict_probs(self, context_id=None, temperature=1.0):
@@ -136,6 +138,7 @@ class SoftmaxBigramModel:
             if label_smoothing == 0.0:
                 train_loss = train_nll
             else:
+                # Averaging log_p across each row gives the exact uniform CE term without an (N, V) matrix.
                 uniform_ce = float(-np.mean(log_p.mean(axis=1)[x]))
                 train_loss = (1.0 - label_smoothing) * train_nll + label_smoothing * uniform_ce
 
