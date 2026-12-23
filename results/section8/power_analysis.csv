@@ -1,4 +1,4 @@
-scenario,effect_nats,n_blocks,power_alpha005,power_bonf_k12
+scenario,effect_nats,n_blocks,power_unadj,power_bonf
 char_ens_vs_tri,0.005,10,0.0549,0.005
 char_ens_vs_tri,0.005,25,0.0624,0.0063
 char_ens_vs_tri,0.005,50,0.0749,0.0086

@@ -1,4 +1,4 @@
-scenario,sd_diff,effect_nats,cohen_d,req_blocks_alpha005,req_blocks_bonf_k12,power_at_723_alpha005,power_at_723_bonf_k12
+scenario,sd_diff,effect_nats,cohen_d,req_blocks_unadj,req_blocks_bonf,power_at_test_unadj,power_at_test_bonf
 char_ens_vs_tri,0.076293,0.005,0.0655,1828,3200,0.4217,0.135
 char_ens_vs_tri,0.076293,0.01,0.1311,457,800,0.9411,0.7451
 char_ens_vs_tri,0.076293,0.02,0.2621,115,200,1.0,1.0
