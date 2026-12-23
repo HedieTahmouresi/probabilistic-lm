@@ -1,6 +1,6 @@
 {
   "config": {
-    "split": "validation vs. Project Gutenberg Pride and Prejudice (test kept untouched)",
+    "split": "validation vs. Project Gutenberg Pride and Prejudice (test untouched)",
     "seed": 42,
     "top_k": 5,
     "num_bins": 10,
@@ -21,13 +21,19 @@
       0.35,
       0.5
     ],
-    "char_indicator": "e",
-    "word_indicator": "the"
+    "threshold_grid_step": 0.01,
+    "indicators": {
+      "char": "e",
+      "word": "the"
+    }
   },
   "gutenberg_corpus": {
     "num_passages": 2509,
+    "total_bytes": 737944,
     "lossless_char_passages": 487,
-    "lossless_char_passage_share": 0.19410123555201275
+    "lossless_char_passage_share": 0.19410123555201275,
+    "lossless_char_bytes": 130031,
+    "lossless_char_byte_share": 0.17620713766898302
   },
   "weights_tuning": [
     {
@@ -653,6 +659,7 @@
       "val_docs": 722,
       "val_tok_bpb": 4.843264,
       "gut_lossless_docs": 487,
+      "gut_lossless_bytes": 130031,
       "gut_lossless_tok_bpb": 4.559418,
       "bpb_increase": -0.283846
     },
@@ -661,6 +668,7 @@
       "val_docs": 722,
       "val_tok_bpb": 3.611453,
       "gut_lossless_docs": 487,
+      "gut_lossless_bytes": 130031,
       "gut_lossless_tok_bpb": 3.778837,
       "bpb_increase": 0.167384
     },
@@ -669,6 +677,7 @@
       "val_docs": 722,
       "val_tok_bpb": 2.94474,
       "gut_lossless_docs": 487,
+      "gut_lossless_bytes": 130031,
       "gut_lossless_tok_bpb": 3.17205,
       "bpb_increase": 0.22731
     },
@@ -677,6 +686,7 @@
       "val_docs": 722,
       "val_tok_bpb": 2.933476,
       "gut_lossless_docs": 487,
+      "gut_lossless_bytes": 130031,
       "gut_lossless_tok_bpb": 3.156221,
       "bpb_increase": 0.222745
     }
@@ -694,9 +704,9 @@
       "bayes_coverage": 0.070998,
       "bayes_sel_acc": 0.877202,
       "bayes_cost": 0.194519,
-      "emp_best_tau": 0.78,
-      "emp_best_cost": 0.194483,
-      "miscalibration_penalty": 3.6e-05
+      "emp_best_tau": 0.85,
+      "emp_best_cost": 0.194441,
+      "miscalibration_penalty": 7.8e-05
     },
     {
       "tokenizer": "char",
@@ -710,9 +720,9 @@
       "bayes_coverage": 0.178926,
       "bayes_sel_acc": 0.755892,
       "bayes_cost": 0.331053,
-      "emp_best_tau": 0.7,
-      "emp_best_cost": 0.330416,
-      "miscalibration_penalty": 0.000637
+      "emp_best_tau": 0.71,
+      "emp_best_cost": 0.330127,
+      "miscalibration_penalty": 0.000926
     },
     {
       "tokenizer": "char",
@@ -758,9 +768,9 @@
       "bayes_coverage": 0.165905,
       "bayes_sel_acc": 0.763523,
       "bayes_cost": 0.331166,
-      "emp_best_tau": 0.68,
-      "emp_best_cost": 0.330302,
-      "miscalibration_penalty": 0.000864
+      "emp_best_tau": 0.69,
+      "emp_best_cost": 0.329844,
+      "miscalibration_penalty": 0.001322
     },
     {
       "tokenizer": "char",
@@ -806,9 +816,9 @@
       "bayes_coverage": 0.128709,
       "bayes_sel_acc": 0.673828,
       "bayes_cost": 0.346933,
-      "emp_best_tau": 0.68,
-      "emp_best_cost": 0.344254,
-      "miscalibration_penalty": 0.002679
+      "emp_best_tau": 0.69,
+      "emp_best_cost": 0.344081,
+      "miscalibration_penalty": 0.002852
     },
     {
       "tokenizer": "char",
@@ -838,9 +848,9 @@
       "bayes_coverage": 0.038791,
       "bayes_sel_acc": 0.680075,
       "bayes_cost": 0.204652,
-      "emp_best_tau": 0.92,
-      "emp_best_cost": 0.199144,
-      "miscalibration_penalty": 0.005508
+      "emp_best_tau": 0.91,
+      "emp_best_cost": 0.199106,
+      "miscalibration_penalty": 0.005546
     },
     {
       "tokenizer": "char",
@@ -854,9 +864,9 @@
       "bayes_coverage": 0.116722,
       "bayes_sel_acc": 0.697363,
       "bayes_cost": 0.344472,
-      "emp_best_tau": 0.66,
-      "emp_best_cost": 0.344258,
-      "miscalibration_penalty": 0.000213
+      "emp_best_tau": 0.67,
+      "emp_best_cost": 0.344007,
+      "miscalibration_penalty": 0.000465
     },
     {
       "tokenizer": "char",
@@ -886,9 +896,9 @@
       "bayes_coverage": 0.211396,
       "bayes_sel_acc": 0.956405,
       "bayes_cost": 0.166937,
-      "emp_best_tau": 0.72,
-      "emp_best_cost": 0.165553,
-      "miscalibration_penalty": 0.001384
+      "emp_best_tau": 0.65,
+      "emp_best_cost": 0.16554,
+      "miscalibration_penalty": 0.001397
     },
     {
       "tokenizer": "word",
@@ -918,9 +928,9 @@
       "bayes_coverage": 0.321349,
       "bayes_sel_acc": 0.889534,
       "bayes_cost": 0.374824,
-      "emp_best_tau": 0.3,
-      "emp_best_cost": 0.36967,
-      "miscalibration_penalty": 0.005154
+      "emp_best_tau": 0.31,
+      "emp_best_cost": 0.369419,
+      "miscalibration_penalty": 0.005404
     },
     {
       "tokenizer": "word",
@@ -934,9 +944,9 @@
       "bayes_coverage": 0.165112,
       "bayes_sel_acc": 0.962927,
       "bayes_cost": 0.173099,
-      "emp_best_tau": 0.62,
-      "emp_best_cost": 0.165335,
-      "miscalibration_penalty": 0.007764
+      "emp_best_tau": 0.61,
+      "emp_best_cost": 0.165239,
+      "miscalibration_penalty": 0.00786
     },
     {
       "tokenizer": "word",
@@ -982,9 +992,9 @@
       "bayes_coverage": 0.189317,
       "bayes_sel_acc": 0.898769,
       "bayes_cost": 0.181301,
-      "emp_best_tau": 0.72,
-      "emp_best_cost": 0.180813,
-      "miscalibration_penalty": 0.000489
+      "emp_best_tau": 0.71,
+      "emp_best_cost": 0.180778,
+      "miscalibration_penalty": 0.000523
     },
     {
       "tokenizer": "word",
@@ -1014,9 +1024,9 @@
       "bayes_coverage": 0.272289,
       "bayes_sel_acc": 0.860137,
       "bayes_cost": 0.401939,
-      "emp_best_tau": 0.22,
-      "emp_best_cost": 0.393692,
-      "miscalibration_penalty": 0.008246
+      "emp_best_tau": 0.23,
+      "emp_best_cost": 0.393656,
+      "miscalibration_penalty": 0.008283
     },
     {
       "tokenizer": "word",
@@ -1030,9 +1040,9 @@
       "bayes_coverage": 0.156835,
       "bayes_sel_acc": 0.90324,
       "bayes_cost": 0.183808,
-      "emp_best_tau": 0.58,
-      "emp_best_cost": 0.179703,
-      "miscalibration_penalty": 0.004105
+      "emp_best_tau": 0.57,
+      "emp_best_cost": 0.17963,
+      "miscalibration_penalty": 0.004179
     },
     {
       "tokenizer": "word",
@@ -1062,9 +1072,9 @@
       "bayes_coverage": 0.279993,
       "bayes_sel_acc": 0.864677,
       "bayes_cost": 0.397893,
-      "emp_best_tau": 0.3,
-      "emp_best_cost": 0.375501,
-      "miscalibration_penalty": 0.022392
+      "emp_best_tau": 0.29,
+      "emp_best_cost": 0.375103,
+      "miscalibration_penalty": 0.02279
     }
   ]
 }

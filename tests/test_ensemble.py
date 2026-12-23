@@ -173,8 +173,8 @@ class EnsembleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bayes_accept_threshold(1.0, 1.0)
 
-        # On confs=[0.2, 0.3, 0.8, 0.9], hits=[0, 1, 1, 1] with tau=0.65:
-        # accept [0.8, 0.9] (both right -> cost 0), reject [0.2, 0.3] (cost 0.35 each) -> mean cost = 0.70 / 4 = 0.175.
+        # On confs=[0.22, 0.28, 0.82, 0.88], hits=[0, 1, 1, 1] with tau=0.65:
+        # accept [0.82, 0.88] (both right -> cost 0), reject [0.22, 0.28] (cost 0.35 each) -> mean cost = 0.70 / 4 = 0.175.
         ar = accept_reject_metrics(confs, hits, threshold=tau_star, cost_error=1.0, cost_reject=0.35)
         self.assertAlmostEqual(ar["coverage"], 0.5, places=12)
         self.assertAlmostEqual(ar["selective_acc"], 1.0, places=12)
@@ -191,13 +191,61 @@ class EnsembleTests(unittest.TestCase):
         at_star = accept_reject_metrics(cal_confs, cal_hits, tau_star, cost_error=1.0, cost_reject=0.35)
         self.assertAlmostEqual(at_star["expected_cost"], best["expected_cost"], places=12)
 
-        # Smoke-check collect_top1_predictions on toy ensemble.
+        # Smoke-check collect_top1_predictions matches single-pass evaluate_passages(top1_seed=42).
         models = self._toy_models()
         ens = WeightedNGramEnsemble(models, [0.2, 0.3, 0.5])
         c_arr, h_arr = collect_top1_predictions(ens, [[3, 4, 3]], include_eos=True, seed=42)
         self.assertEqual(len(c_arr), 4)
         self.assertTrue(np.all((c_arr > 0.0) & (c_arr <= 1.0)))
         self.assertTrue(np.all((h_arr == 0.0) | (h_arr == 1.0)))
+        ev_single = evaluate_passages(ens, [[3, 4, 3]], include_eos=True, top1_seed=42)
+        np.testing.assert_array_equal(ev_single["top1_confidences"], c_arr)
+        np.testing.assert_array_equal(ev_single["top1_correct"], h_arr)
+
+    def test_zero_probability_and_edge_cases(self):
+        # Mismatched vocab_size must be rejected.
+        m_v5 = NGramModel(1, 5, "bayesian", 0.5).fit([[3, 4]])
+        m_v6 = NGramModel(1, 6, "bayesian", 0.5).fit([[3, 4]])
+        with self.assertRaises(ValueError):
+            WeightedNGramEnsemble([m_v5, m_v6], [0.5, 0.5])
+
+        # logsumexp handles -inf cleanly.
+        self.assertEqual(logsumexp([-math.inf, -math.inf]), -math.inf)
+        self.assertAlmostEqual(logsumexp([-math.inf, 0.0]), 0.0, places=12)
+
+        # MLE models assign zero probability to unseen token 2 (UNK) -> -inf in mixtures & ValueError in EM.
+        mle1 = NGramModel(1, 5, "mle").fit([[3, 4]])
+        mle2 = NGramModel(2, 5, "mle").fit([[3, 4]])
+        self.assertEqual(step_mixture_sequence_log_prob([mle1, mle2], [0.5, 0.5], [2], include_eos=False), -math.inf)
+        lp_seq, post, model_lps = sequence_mixture_log_prob([mle1, mle2], [0.5, 0.5], [2], include_eos=False)
+        self.assertEqual(lp_seq, -math.inf)
+        np.testing.assert_array_equal(post, [0.0, 0.0])
+        self.assertTrue(np.all(np.isneginf(model_lps)))
+
+        # Both -inf in compare_step_vs_sequence must not produce NaN gap.
+        comp = compare_step_vs_sequence([mle1, mle2], [0.5, 0.5], [[2]], include_eos=False)
+        self.assertEqual(comp["per_doc"][0]["gap_seq_minus_step"], 0.0)
+        self.assertFalse(math.isnan(comp["per_doc"][0]["gap_seq_minus_step"]))
+
+        # EM rejects probability matrices containing an all-zero row.
+        with self.assertRaises(ValueError):
+            fit_weights_em(np.array([[0.5, 0.5], [0.0, 0.0]]))
+
+        # Zero total variance -> between_share = 0.0 without division by zero.
+        zero_var = indicator_variance_decomposition([0.0, 0.0], [0.4, 0.6])
+        self.assertEqual(zero_var["total_var"], 0.0)
+        self.assertEqual(zero_var["between_share"], 0.0)
+
+        # Last calibration bin keeps 1.0 + tiny float rounding overshoot.
+        cal_edge = calibration_metrics([1.0 + 1e-16], [1.0], num_bins=10)
+        self.assertEqual(cal_edge["bins"][-1]["count"], 1)
+
+        # Zero coverage -> selective_acc is None and cost equals always-reject cost.
+        ar_empty = accept_reject_metrics([0.2, 0.4], [1.0, 0.0], threshold=1.1, cost_error=1.0, cost_reject=0.35)
+        self.assertEqual(ar_empty["coverage"], 0.0)
+        self.assertIsNone(ar_empty["selective_acc"])
+        self.assertIsNone(ar_empty["selective_err"])
+        self.assertAlmostEqual(ar_empty["expected_cost"], 0.35, places=12)
 
 
 if __name__ == "__main__":

@@ -20,10 +20,11 @@ class WeightedNGramEnsemble:
             raise ValueError("weights must be non-negative and sum to 1")
 
         self.models = list(models)
+        if len({m.vocab_size for m in self.models}) != 1:
+            raise ValueError("All component models must share the same vocab_size")
         self.weights = w / float(np.sum(w))
         self.vocab_size = self.models[0].vocab_size
         self.order = max(m.order for m in self.models)
-        self._prob_fns = [make_prob_fn(m) for m in self.models]
 
     def prob(self, target_id, history=()):
         """Return scalar mixture probability sum_m w_m * P_m(target_id | history)."""
@@ -32,9 +33,9 @@ class WeightedNGramEnsemble:
     def predict_probs(self, history=()):
         """Return next-token mixture distribution as a length-V NumPy array."""
         probs = np.zeros(self.vocab_size, dtype=float)
-        for w, prob_fn in zip(self.weights, self._prob_fns):
+        for w, m in zip(self.weights, self.models):
             if w > 0.0:
-                probs += float(w) * prob_fn(history)
+                probs += float(w) * m.predict_probs(history)
         return probs
 
     def __call__(self, history=()):
@@ -52,7 +53,7 @@ def collect_component_probs(models, encoded_passages, include_eos=True):
         if include_eos:
             seq.append(EOS_ID)
         for i in range(ctx_len, len(seq)):
-            history = seq[:i]
+            history = seq[i - ctx_len : i]
             target = seq[i]
             rows.append([m.prob(target, history) for m in models])
     if not rows:
@@ -74,8 +75,8 @@ def fit_weights_em(prob_matrix, init_weights=None, max_iter=500, tol=1e-10):
         mix = P @ w
         if np.any(mix <= 0.0):
             raise ValueError("Mixture assigned zero probability to a token")
-        resp = (P * w) / mix[:, None]
-        w_new = np.mean(resp, axis=0)
+        # w_m_new = (1 / T) * sum_t (w_m * P[t, m] / mix[t])
+        w_new = w * ((1.0 / mix) @ P) / len(P)
         if float(np.max(np.abs(w_new - w))) < tol:
             w = w_new
             break
@@ -146,7 +147,7 @@ def step_mixture_sequence_log_prob(models, weights, passage, include_eos=True):
 
     total_log_p = 0.0
     for i in range(ctx_len, len(seq)):
-        history = seq[:i]
+        history = seq[i - ctx_len : i]
         target = seq[i]
         p_mix = sum(float(w) * m.prob(target, history) for w, m in zip(weights, models))
         if p_mix <= 0.0:
@@ -175,19 +176,35 @@ def sequence_mixture_log_prob(models, weights, passage, include_eos=True):
 
 def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True):
     """Compare step-level vs. sequence-level model mixtures across passages."""
-    n_models = len(models)
+    w = np.asarray(weights, dtype=float)
+    w_list = [float(x) for x in w]
+    ctx_len = max(m.order for m in models) - 1
     tot_tokens = 0
     step_nll_sum = seq_nll_sum = oracle_nll_sum = 0.0
-    model_nll_sums = np.zeros(n_models, dtype=float)
-    posteriors = []
-    per_doc = []
+    model_nll_sums = np.zeros(len(models), dtype=float)
+    posteriors, per_doc = [], []
 
     for passage in encoded_passages:
         if not passage:
             continue
-        n_steps = len(passage) + (1 if include_eos else 0)
-        lp_step = step_mixture_sequence_log_prob(models, weights, passage, include_eos=include_eos)
-        lp_seq, post, model_lps = sequence_mixture_log_prob(models, weights, passage, include_eos=include_eos)
+        seq = [BOS_ID] * ctx_len + list(passage) + ([EOS_ID] if include_eos else [])
+        n_steps = len(seq) - ctx_len
+        lp_step = 0.0
+        model_lps = np.zeros(len(models), dtype=float)
+        for i in range(ctx_len, len(seq)):
+            hist, target = seq[i - ctx_len : i], seq[i]
+            ps = [m.prob(target, hist) for m in models]
+            p_mix = sum(wm * pm for wm, pm in zip(w_list, ps))
+            lp_step = -math.inf if p_mix <= 0.0 else lp_step + math.log(p_mix)
+            for j, pm in enumerate(ps):
+                model_lps[j] = -math.inf if pm <= 0.0 else model_lps[j] + math.log(pm)
+
+        log_terms = np.array([
+            math.log(wm) + lp if (wm > 0.0 and math.isfinite(lp)) else -math.inf
+            for wm, lp in zip(w_list, model_lps)
+        ])
+        lp_seq = logsumexp(log_terms)
+        post = np.exp(log_terms - lp_seq) if math.isfinite(lp_seq) else np.zeros(len(models), dtype=float)
         lp_oracle = float(np.max(model_lps))
 
         tot_tokens += n_steps
@@ -196,13 +213,10 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
         oracle_nll_sum += -lp_oracle
         model_nll_sums += -model_lps
         posteriors.append(post)
-
         per_doc.append({
-            "num_tokens": n_steps,
-            "step_nll": -lp_step / n_steps,
-            "seq_nll": -lp_seq / n_steps,
-            "oracle_nll": -lp_oracle / n_steps,
-            "gap_seq_minus_step": (-lp_seq - (-lp_step)) / n_steps,
+            "num_tokens": n_steps, "step_nll": -lp_step / n_steps,
+            "seq_nll": -lp_seq / n_steps, "oracle_nll": -lp_oracle / n_steps,
+            "gap_seq_minus_step": 0.0 if lp_seq == lp_step else (lp_step - lp_seq) / n_steps,
             "posterior": post.tolist(),
         })
 
@@ -211,8 +225,7 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
 
     post_arr = np.asarray(posteriors, dtype=float)
     return {
-        "num_docs": len(per_doc),
-        "num_tokens": tot_tokens,
+        "num_docs": len(per_doc), "num_tokens": tot_tokens,
         "step_tok_nll": step_nll_sum / tot_tokens,
         "seq_tok_nll": seq_nll_sum / tot_tokens,
         "oracle_tok_nll": oracle_nll_sum / tot_tokens,
@@ -241,7 +254,7 @@ def collect_top1_predictions(model, encoded_passages, include_eos=True, seed=Non
         if include_eos:
             seq.append(EOS_ID)
         for i in range(ctx_len, len(seq)):
-            probs = np.asarray(prob_fn(seq[:i]), dtype=float)
+            probs = np.asarray(prob_fn(seq[i - ctx_len : i]), dtype=float)
             pred_id = pick_greedy_id(probs, rng=rng)
             confs.append(float(probs[pred_id]))
             hits.append(1.0 if pred_id == seq[i] else 0.0)
@@ -264,7 +277,7 @@ def calibration_metrics(confidences, correct, num_bins=10):
     bins = []
     for b in range(num_bins):
         lo, hi = float(edges[b]), float(edges[b + 1])
-        mask = (conf >= lo) & (conf <= hi if b == num_bins - 1 else conf < hi)
+        mask = (conf >= lo) if b == num_bins - 1 else (conf >= lo) & (conf < hi)
         count = int(np.sum(mask))
         if count == 0:
             bins.append({"bin_low": lo, "bin_high": hi, "count": 0, "mean_conf": None, "mean_acc": None, "gap": None})
@@ -300,14 +313,14 @@ def accept_reject_metrics(confidences, correct, threshold, cost_error=1.0, cost_
     """Evaluate expected cost, coverage, and selective accuracy for accepting conf >= threshold."""
     conf = np.asarray(confidences, dtype=float)
     corr = np.asarray(correct, dtype=float)
+    n = len(conf)
     accept = conf >= threshold
-    coverage = float(np.mean(accept))
-
-    costs = np.where(accept, np.where(corr == 1.0, 0.0, cost_error), cost_reject)
-    expected_cost = float(np.mean(costs))
+    n_acc = int(np.sum(accept))
+    n_corr = float(np.sum(corr[accept])) if n_acc > 0 else 0.0
+    coverage = n_acc / n
+    expected_cost = ((n - n_acc) * cost_reject + (n_acc - n_corr) * cost_error) / n
     always_accept_cost = float(cost_error * (1.0 - np.mean(corr)))
-    always_reject_cost = float(cost_reject)
-    selective_acc = float(np.mean(corr[accept])) if np.any(accept) else None
+    selective_acc = n_corr / n_acc if n_acc > 0 else None
 
     return {
         "threshold": float(threshold),
@@ -317,12 +330,32 @@ def accept_reject_metrics(confidences, correct, threshold, cost_error=1.0, cost_
         "selective_err": None if selective_acc is None else 1.0 - selective_acc,
         "expected_cost": expected_cost,
         "always_accept_cost": always_accept_cost,
-        "always_reject_cost": always_reject_cost,
+        "always_reject_cost": float(cost_reject),
     }
 
 
 def sweep_thresholds(confidences, correct, thresholds, cost_error=1.0, cost_reject=0.35):
     """Evaluate accept_reject_metrics across a grid of thresholds and return (rows, best_row)."""
-    rows = [accept_reject_metrics(confidences, correct, t, cost_error, cost_reject) for t in thresholds]
-    best = min(rows, key=lambda r: r["expected_cost"])
-    return rows, best
+    conf = np.asarray(confidences, dtype=float)
+    corr = np.asarray(correct, dtype=float)
+    n = len(conf)
+    order = np.argsort(conf)
+    conf_s = conf[order]
+    corr_cum = np.concatenate(([0.0], np.cumsum(corr[order])))
+    always_acc = float(cost_error * (1.0 - corr_cum[-1] / n))
+    always_rej = float(cost_reject)
+
+    rows = []
+    for t in thresholds:
+        idx = int(np.searchsorted(conf_s, t, side="left"))
+        n_acc = n - idx
+        n_corr = float(corr_cum[-1] - corr_cum[idx])
+        cov = n_acc / n
+        sel_acc = n_corr / n_acc if n_acc > 0 else None
+        exp_cost = ((n - n_acc) * cost_reject + (n_acc - n_corr) * cost_error) / n
+        rows.append({
+            "threshold": float(t), "coverage": cov, "reject_rate": 1.0 - cov,
+            "selective_acc": sel_acc, "selective_err": None if sel_acc is None else 1.0 - sel_acc,
+            "expected_cost": exp_cost, "always_accept_cost": always_acc, "always_reject_cost": always_rej,
+        })
+    return rows, min(rows, key=lambda r: r["expected_cost"])
