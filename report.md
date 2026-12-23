@@ -520,3 +520,103 @@ Both predicted failure modes stand out sharply in the table and plots:
 Two subtle details are worth keeping separate when reading these curves. First, `true_nll` in AR mode blends genuine context shift with benign trajectory branching: even on `char_softmax_bigram` Top-$p$, where context shift is tiny (TV 0.065, JSD 0.012, 0% unseen), `true_nll` still climbs from 2.472 to 4.190 because once the model branches onto a different valid continuation, it is no longer trying to match the original passage's character at step $m + t$. That makes `TV`, `JSD`, `unseen_rate`, and `self_nll` cleaner indicators of exposure bias than `true_nll` alone. Second, on `word_bigram_bayes`, banning `<UNK>` during rollouts actually lowers the AR unseen-context rate (0.024 down to 0.002) because the model can never feed `<UNK>` back into its own history, and the sawtooth pattern in word-bigram TF Top-1 reflects alternating word and space tokens. Strong Teacher Forcing perplexity alone does not guarantee stable generation; pairing TF scores with AR context-shift diagnostics separates next-token fit from long-horizon collapse or drift.
 
 *Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec05_evaluation.py` (outputs in `results/section5/`).
+
+---
+
+## 6. Monte Carlo Estimation and Uncertainty
+
+### Monte Carlo Setup
+
+All Monte Carlo estimators, Importance Sampling helpers, and stochastic gradient checks live in `src/probabilistic_lm/monte_carlo.py`, with unit tests cross-checked against closed-form expressions and `scipy.stats` in `tests/test_monte_carlo.py`. To stay consistent with earlier sections while keeping `test` untouched, I reused two training-fitted models from Tiny Shakespeare:
+- **Sequence probability and Importance Sampling:** the Section 2/4/5 character trigram Bayesian model ($\alpha = 0.1$, $V = 68$) continuing Section 4's prompt `"ROMEO:\n"`. For any target sequence $w_{1:L}$, its exact probability is $p^* = \prod_{t=1}^{L} P(w_t \mid \text{prompt}, w_{<t})$.
+- **Exact vs. stochastic gradients:** the Section 3 character `SoftmaxBigramModel` ($V = 68$, 4,624 parameters) trained for 300 GD steps (`lr = 15.0`, safely below the `26.74` Hessian bound) on the first 50 training passages ($N = 8{,}544$ bigram pairs). Evaluating at a mid-training checkpoint matters: at $W = 0$, every row is uniform $1/V$, so every pair has identical gradient norm $\sqrt{1 - 1/V}$ and gradient-norm Importance Sampling would collapse to uniform sampling.
+
+### Law of Large Numbers, CLT, Bias, and Variance
+
+I estimated $p^* = P(\text{"Th"} \mid \text{"ROMEO:\textbackslash n"}) = 0.087277$ across sample sizes $N \in \{10, 100, 1000, 10000\}$ over 500 independent trials per $N$ (`SEED = 42`). Each draw yields $I_m = \mathbf{1}[s^{(m)} = \text{"Th"}] \sim \text{Bernoulli}(p^*)$ and sample mean $\hat{p}_N = \frac{1}{N}\sum_{m=1}^N I_m$.
+
+In theory, $\hat{p}_N$ is unbiased ($\mathbb{E}[\hat{p}_N] - p^* = 0$), its variance shrinks as $p^*(1-p^*)/N$ (giving RMSE slope $-0.50$ on a log-log plot), and $Z_N = (\hat{p}_N - p^*) / \sqrt{p^*(1-p^*)/N}$ converges in distribution to $\mathcal{N}(0, 1)$. At $N = 10$, however, $Np^* = 0.87$ is tiny, so I expected heavy discreteness, right skew, frequent zero estimates, and poor Wald 95% confidence-interval coverage until $N \ge 100$.
+
+| $N$ | Single trial $\hat{p}_N$ | Mean (500 trials) | Bias | Emp. var | Theory var | Emp. RMSE | Theory SE | Zero-hit rate | Wald 95% CI cov. | Skew | Excess kurt. |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.0000 | 0.08620 | −0.00108 | 7.93e-3 | 7.97e-3 | 0.08894 | 0.08925 | 39.8% | 59.0% | +1.02 | +0.93 |
+| 100 | 0.0500 | 0.08810 | +0.00082 | 8.31e-4 | 7.97e-4 | 0.02880 | 0.02822 | 0.0% | 94.8% | +0.31 | −0.19 |
+| 1,000 | 0.0750 | 0.08741 | +0.00013 | 8.90e-5 | 7.97e-5 | 0.00942 | 0.00893 | 0.0% | 93.6% | +0.14 | −0.03 |
+| 10,000 | 0.0914 | 0.08744 | +0.00016 | 8.52e-6 | 7.97e-6 | 0.00292 | 0.00282 | 0.0% | 95.2% | −0.02 | −0.30 |
+
+![LLN convergence trajectories and log-log Monte Carlo RMSE scaling](results/section6/lln_convergence.png)
+
+![Standardized sampling distributions vs. standard normal across N](results/section6/clt_histograms.png)
+
+The empirical numbers track theory tightly: bias sits near zero at every $N$, empirical variance drops by roughly 10× per decade, and the log-log RMSE slope is **−0.494** (vs. −0.500 theoretically). The CLT histograms show why small-$N$ normal approximations fail: at $N = 10$, 39.8% of trials hit zero (`skew = +1.02`, `kurt = +0.93`), and because the plug-in standard error $\sqrt{\hat{p}_N(1-\hat{p}_N)/N}$ collapses to `0` whenever $\hat{p}_N = 0$, the Wald 95% interval degenerates to $[0, 0]$ and achieves only **59.0%** coverage. By $N = 100$–$10{,}000$, zero-hit trials disappear, skewness drops to −0.02, and coverage stabilizes near 95%. In LM evaluation (such as pass@k or rare-event scoring), $O(1/\sqrt{N})$ convergence means cutting error in half requires 4× as many rollouts, and naive normal confidence intervals under-cover badly whenever expected hit counts $Np^*$ are small.
+
+### Importance Sampling for Rare Sequence Probabilities
+
+To test Importance Sampling where naive Monte Carlo struggles, I targeted a rarer 3-character continuation from the same prompt: $p^* = P(\text{"Not"} \mid \text{"ROMEO:\textbackslash n"}) = 0.007730$. Sampling $s^{(m)} \sim q$ with importance weight $w(s) = p(s)/q(s)$ gives the unbiased estimator $\hat{\mu}_{\text{IS}} = \frac{1}{N}\sum_{m=1}^N w_m f_m$, the self-normalized estimator $\hat{\mu}_{\text{SNIS}} = \sum_m w_m f_m / \sum_m w_m$, and Kish effective sample size $\text{ESS} = (\sum_m w_m)^2 / \sum_m w_m^2$. For an indicator $f(s) = \mathbf{1}[s = w^*]$, the exact IS variance simplifies to:
+
+$$\text{Var}_q(\hat{\mu}_{\text{IS}}) = \frac{(p^*)^2}{N}\left(\frac{1}{q(w^*)} - 1\right)$$
+
+I compared three proposals over 200 trials at each $N \in \{10, 100, 1000, 10000\}$: **Naive MC** ($q = p$, $q^* = 0.007730$), a **Tilted mixture proposal** $q_t = 0.6\,p_t + 0.4\,\mathbf{1}[w = w_t^*]$ ($q^* = 0.189496$, 24.5× more target hits, weights bounded by $0.6^{-3} = 4.63$), and a **Mismatched temperature proposal** ($T = 1.8$, flattening probabilities so $q^* = 0.002951$). I expected the tilted proposal to cut variance dramatically, the mismatched proposal to inflate variance above naive MC, and SNIS to show small-$N$ ratio bias that vanishes at large $N$.
+
+| Proposal | $N$ | IS mean | IS RMSE | Theory SE | SNIS mean | SNIS RMSE | Zero-hit rate | ESS / $N$ | Max weight |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Naive MC ($q = p$) | 10 | 0.00500 | 0.02612 | 0.02770 | 0.00500 | 0.02612 | 96.0% | 1.000 | 1.00 |
+| Naive MC ($q = p$) | 100 | 0.00700 | 0.00828 | 0.00876 | 0.00700 | 0.00828 | 48.5% | 1.000 | 1.00 |
+| Naive MC ($q = p$) | 1,000 | 0.00730 | 0.00255 | 0.00277 | 0.00730 | 0.00255 | 0.0% | 1.000 | 1.00 |
+| Naive MC ($q = p$) | 10,000 | 0.00775 | 0.00090 | 0.00088 | 0.00775 | 0.00090 | 0.0% | 1.000 | 1.00 |
+| Tilted IS ($\lambda = 0.4$) | 10 | 0.00781 | **0.00479** | 0.00506 | 0.01404 | 0.02159 | 10.0% | 0.300 | 4.07 |
+| Tilted IS ($\lambda = 0.4$) | 100 | 0.00773 | **0.00163** | 0.00160 | 0.00808 | 0.00255 | 0.0% | 0.268 | 4.63 |
+| Tilted IS ($\lambda = 0.4$) | 1,000 | 0.00771 | **0.00053** | 0.00051 | 0.00772 | 0.00073 | 0.0% | 0.267 | 4.63 |
+| Tilted IS ($\lambda = 0.4$) | 10,000 | 0.00776 | **0.00018** | 0.00016 | 0.00775 | 0.00025 | 0.0% | 0.267 | 4.63 |
+| Mismatched ($T = 1.8$) | 10 | 0.01048 | 0.05140 | 0.04493 | 0.01057 | 0.05541 | 96.0% | 0.430 | 3.28 |
+| Mismatched ($T = 1.8$) | 100 | 0.00747 | 0.01420 | 0.01421 | 0.00755 | 0.01441 | 75.5% | 0.413 | 4.89 |
+| Mismatched ($T = 1.8$) | 1,000 | 0.00752 | 0.00437 | 0.00449 | 0.00751 | 0.00439 | 4.5% | 0.411 | 5.28 |
+| Mismatched ($T = 1.8$) | 10,000 | 0.00783 | 0.00142 | 0.00142 | 0.00782 | 0.00141 | 0.0% | 0.410 | 5.28 |
+
+![Importance Sampling RMSE across N and N=1,000 diagnostics](results/section6/importance_sampling.png)
+
+At $N = 10$ and $N = 100$, Naive MC misses `"Not"` on 96.0% and 48.5% of trials, whereas Tilted IS hits `"Not"` on 90% of trials even at $N = 10$ and cuts variance by **23×–26×** at $N = 1{,}000$–$10{,}000$ (close to the exact theoretical factor of 30.0×, so 100 tilted draws beat 1,000 naive draws: RMSE 0.00163 vs. 0.00255). Mismatched $T = 1.8$ remains unbiased, yet inflates variance by 3.0× at $N = 1{,}000$ because flattening the proposal sends samples away from `"Not"`.
+
+Two details stood out in the table. First, on Tilted IS at $N = 10$, SNIS exhibits clear $O(1/N)$ ratio bias (`mean = 0.01404`, RMSE 0.02159 vs. 0.00479 for unbiased IS) because when a small batch contains several hits, those hits carry tiny weights $w \approx 0.041$ and shrink the denominator $\sum_m w_m$; by $N = 1{,}000$, SNIS bias disappears (`0.00772`). Second, Tilted IS has a **lower** global `ESS / N` (`0.267`) than Mismatched IS (`0.411`) despite beating it by **69× in variance** (`2.79e-7` vs. `1.91e-5`). Kish ESS depends only on weight dispersion $p(s)/q(s)$ over all sequences and ignores where $f(s)$ is nonzero; a targeted rare-event proposal intentionally departs from $p$ to concentrate samples on $f = 1$. In modern LLM post-training (PPO, GRPO, off-policy evaluation), importance ratios $\pi_\theta / \pi_{\text{old}}$ carry the exact same tradeoff: mismatched policies blow up gradient variance, which is why RLHF clips importance ratios and constrains KL divergence from the reference policy.
+
+### Exact Full Gradient vs. Mini-Batch Stochastic Estimates
+
+For the 50-passage character `SoftmaxBigramModel` ($N = 8{,}544$ pairs, training loss `2.4057`), the exact full gradient $g_{\text{exact}} = \frac{1}{N}\sum_{n=1}^N g_n(W)$ has norm $\|g_{\text{exact}}\|_F = 0.00478$. Each pair $n = (x_n, y_n)$ updates only row $x_n$ by $p_{x_n} - e_{y_n}$, so its squared Frobenius norm equals the multi-class Brier score from Section 5: $\|g_n(W)\|_F^2 = \|p_{x_n} - e_{y_n}\|_2^2$. Under uniform mini-batch sampling of size $B$, the exact expected squared error $\mathbb{E}[\|\hat{g}_B - g_{\text{exact}}\|_F^2]$ is $\sigma^2 / B$ with replacement and $\frac{N - B}{N - 1}\cdot\frac{\sigma^2}{B}$ without replacement, where $\sigma^2 = \frac{1}{N}\sum_n \|g_n\|_F^2 - \|g_{\text{exact}}\|_F^2 = 0.8263$.
+
+I swept $B \in \{1, 4, 16, 64, 256, 1024, 4096, 8544\}$ across 300 trials each (`SEED = 44`), expecting exact $1/B$ scaling for $B \ll N$ and a drop to zero at $B = N$ under without-replacement sampling.
+
+| Batch size $B$ | With repl. MSE | With repl. theory | With repl. cos sim | Without repl. MSE | Without repl. theory | Without repl. cos sim |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.83879 | 0.82633 | 0.0060 | 0.82932 | 0.82633 | 0.0063 |
+| 4 | 0.20363 | 0.20658 | 0.0095 | 0.20923 | 0.20651 | 0.0101 |
+| 16 | 0.05162 | 0.05165 | 0.0211 | 0.05208 | 0.05156 | 0.0214 |
+| 64 | 0.01301 | 0.01291 | 0.0421 | 0.01288 | 0.01282 | 0.0419 |
+| 256 | 0.00322 | 0.00323 | 0.0849 | 0.00311 | 0.00313 | 0.0854 |
+| 1,024 | 0.000811 | 0.000807 | 0.1667 | 0.000714 | 0.000710 | 0.1775 |
+| 4,096 | 0.000200 | 0.000202 | 0.3211 | 0.000105 | 0.000105 | 0.4242 |
+| 8,544 ($N$) | 0.000096 | 0.000097 | 0.4398 | **0.000000** | **0.000000** | **1.0000** |
+
+![Exact vs. mini-batch gradient variance and non-uniform gradient estimation](results/section6/gradient_variance.png)
+
+Every empirical MSE matches the theoretical curve within Monte Carlo sampling noise: both modes are indistinguishable through $B = 256$, without-replacement pulls ahead by $B = 1{,}024$ (12% lower MSE) and $B = 4{,}096$ (48% lower), and reaches exact `0.000000` MSE (`cos = 1.0000`) at $B = N$, while with-replacement still retains `9.6e-5` error from duplicate draws (`cos = 0.440`). One number surprised me at first glance: even at $B = 64$, the average mini-batch gradient has cosine similarity of only `0.042` with $g_{\text{exact}}$. Checking the norms explains why: after 300 GD steps, the exact gradient is already small ($\|g_{\text{exact}}\|_F = 0.00478$), whereas a single-example gradient has norm $\sim 0.91$, making the signal-to-noise ratio tiny ($0.00478 / \sqrt{0.0129} \approx 0.042$). SGD still descends because noise cancels across updates while the unbiased expectation accumulates along $-g_{\text{exact}}$, which is why practical LM training relies on shuffled without-replacement epochs, large batches, and momentum/Adam to smooth high-variance gradients.
+
+### Non-Uniform Gradient Estimation
+
+Under a non-uniform sampling distribution $q = (q_1, \dots, q_N)$, drawing $i_b \sim q$ and weighting each example by $1/(N q_{i_b})$ gives an unbiased gradient estimator $\hat{g}_{\text{IS}} = \frac{1}{B}\sum_{b=1}^B \frac{1}{N q_{i_b}} g_{i_b}(W)$ with exact variance:
+
+$$\mathbb{E}\big[\|\hat{g}_{\text{IS}} - g_{\text{exact}}\|_F^2\big] = \frac{1}{B}\left(\frac{1}{N^2}\sum_{n=1}^{N}\frac{\|g_n\|_F^2}{q_n} - \|g_{\text{exact}}\|_F^2\right)$$
+
+By Cauchy–Schwarz, $q_n^* \propto \|g_n\|_F$ minimizes this variance, while omitting the $1/(N q_n)$ weight yields a biased estimator targeting $\sum_n q_n g_n(W) \neq g_{\text{exact}}$. I compared four schemes across $B \in \{16, 64, 256, 1024, 4096\}$ (300 trials each): **Uniform** ($q_n = 1/N$), **Optimal IS** ($q_n^* \propto \|g_n\|_F$ with $1/(N q_n)$), **Biased non-uniform** (same $q_n^*$ without $1/(N q_n)$), and **Mismatched IS** ($q_n \propto 1/\|g_n\|_F^2$, over-sampling easy bigrams with IS weights).
+
+| Scheme | $B = 64$ MSE (Var / Bias$^2$) | $B = 1{,}024$ MSE (Var / Bias$^2$) | $B = 4{,}096$ MSE (Var / Bias$^2$) | $B = 4{,}096$ cos sim |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform ($q = 1/N$) | 0.01300 (0.01296 / 4.0e-5) | 0.000803 (0.000800 / 2.8e-6) | 0.000202 (0.000201 / 7.1e-7) | 0.320 |
+| Optimal IS ($q \propto \|g_n\|$) | **0.01237** (0.01233 / 4.3e-5) | **0.000772** (0.000769 / 2.5e-6) | **0.000194** (0.000193 / 7.3e-7) | **0.327** |
+| Biased non-unif (no $1/Nq$) | 0.01413 (0.01391 / 2.3e-4) | 0.001027 (0.000853 / 1.7e-4) | 0.000389 (0.000214 / **1.75e-4**) | 0.251 |
+| Mismatched IS ($q \propto 1/\|g_n\|^2$) | 0.02654 (0.02646 / 7.5e-5) | 0.001664 (0.001658 / 5.8e-6) | 0.000412 (0.000411 / 1.4e-6) | 0.230 |
+
+The right panel of `gradient_variance.png` separates all three failure/success regimes cleanly. Optimal IS is unbiased and beats Uniform at every batch size, Mismatched IS stays unbiased yet inflates variance by **2.06×**, and Biased non-uniform hits an irreducible squared-bias floor of `1.74e-4` (matching theory `0.0001738` to 3 digits), so by $B = 4{,}096$ bias accounts for 45% of its MSE and makes it nearly twice as bad as Uniform (`0.000389` vs. `0.000202`).
+
+Optimal IS reduces variance by only **4.2%** here (`0.7920` vs. `0.8263` single-sample variance), far smaller than the 23× gain on rare-sequence IS. The math explains why directly: because $\|g_{\text{exact}}\|_F^2 = 2.3\text{e-}5$ is negligible, the variance ratio between Uniform and Optimal IS is simply $1 + \text{CV}(\|g_n\|_F)^2$. On a character bigram with ~2.4 nats of irreducible uncertainty, per-example gradient norms stay clustered around their mean (`min = 0.091`, `mean = 0.890`, `max = 1.310`, `CV = 0.208`), giving $1 + 0.208^2 = 1.043$. In overparameterized neural LMs where easy examples drop toward $\|g_n\| \approx 0$ ($\text{CV} \gg 1$), gradient-norm importance sampling offers much bigger speedups, and whenever a training pipeline oversamples rare domains or hard tokens, reweighting by $1/(N q_i)$ (or explicitly accepting the shifted objective) is required to avoid drifting toward a biased optimum.
+
+*Reproduce:* `PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec06_monte_carlo.py` (outputs in `results/section6/`).
