@@ -34,10 +34,10 @@ When loading *Pride and Prejudice*, `load_gutenberg_text` strips the `*** START 
 
 ## Project Layout
 
-- `src/probabilistic_lm/`: core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, `softmax_bigram.py`, `decoding.py`, `evaluation.py`, `context_shift.py`, `monte_carlo.py`).
+- `src/probabilistic_lm/`: core modules (`data.py`, `tokenization.py`, `statistics.py`, `count_models.py`, `softmax_bigram.py`, `decoding.py`, `evaluation.py`, `context_shift.py`, `monte_carlo.py`, `ensemble.py`).
 - `tests/`: hand-checked unit tests for each module.
-- `experiments/`: one runnable script per section (`sec01_tokenization.py` through `sec06_monte_carlo.py`).
-- `results/`: saved tables, JSON summaries, and plots (`results/section1/` through `results/section6/`).
+- `experiments/`: one runnable script per section (`sec01_tokenization.py` through `sec07_ensemble.py`).
+- `results/`: saved tables, JSON summaries, and plots (`results/section1/` through `results/section7/`).
 - `report.md`: experiment write-ups, figures, and analysis.
 
 ## Running Experiments
@@ -78,4 +78,10 @@ Section 6 (LLN/CLT convergence, bias and variance across repeated trials, Import
 PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec06_monte_carlo.py
 ```
 
-Outputs are saved under `results/section1/` through `results/section6/`.
+Section 7 (weighted n-gram ensemble tuned via EM on validation, Law of Total Variance, step-level vs. sequence-level selection, calibration, cost-sensitive accept/reject, and Project Gutenberg distribution shift):
+
+```sh
+PYTHONPATH=src MPLCONFIGDIR="$PWD/.cache/matplotlib" .venv/bin/python experiments/sec07_ensemble.py
+```
+
+Outputs are saved under `results/section1/` through `results/section7/`.

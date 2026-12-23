@@ -14,13 +14,17 @@ def make_prob_fn(model):
     if callable(model):
         return model
     if isinstance(model, NGramModel):
-        # Cache each seen context once so repeated contexts stay fast on large vocabularies.
+        # Share one entry for all unseen contexts and cap cache size to bound memory on large vocabs.
         cache = {}
         def ngram_probs(history):
             ctx = model.active_context(history)
-            if ctx not in cache:
-                cache[ctx] = model.predict_probs(history)
-            return cache[ctx]
+            key = ctx if ctx in model.context_totals else None
+            if key in cache:
+                return cache[key]
+            probs = model.predict_probs(history)
+            if key is None or len(cache) < 2048:
+                cache[key] = probs
+            return probs
         return ngram_probs
     if isinstance(model, SoftmaxBigramModel):
         rows = model.predict_probs()
@@ -141,7 +145,7 @@ def evaluate_passages(model, encoded_passages, raw_passages=None, vocab=None,
 
     prob_fn = make_prob_fn(model)
     if context_len is None:
-        context_len = model.order - 1 if isinstance(model, NGramModel) else 1
+        context_len = model.order - 1 if hasattr(model, "order") else 1
 
     tot_tokens = 0
     tot_nll = tot_bits = tot_top1 = tot_topk = tot_brier = 0.0

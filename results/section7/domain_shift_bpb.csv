@@ -1,0 +1,5 @@
+model,val_docs,val_tok_bpb,gut_lossless_docs,gut_lossless_tok_bpb,bpb_increase
+unigram,722,4.843264,487,4.559418,-0.283846
+bigram,722,3.611453,487,3.778837,0.167384
+trigram,722,2.94474,487,3.17205,0.22731
+ensemble,722,2.933476,487,3.156221,0.222745
