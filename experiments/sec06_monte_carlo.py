@@ -94,7 +94,7 @@ def plot_lln_and_clt(p_mod, lln_rows, clt_counts, lln_paths, rmse_slope):
     )
     ax1.set(
         xscale="log", xlabel="Sample size N (log scale)", ylabel="Empirical probability",
-        ylim=(0.0, 0.45), title='LLN Convergence: P("Th" | "ROMEO:\n")',
+        ylim=(0.0, 0.45), title=r'LLN Convergence: P("Th" | "ROMEO:\n")',
     )
     ax1.grid(alpha=0.3)
     ax1.legend()
@@ -178,7 +178,7 @@ def plot_importance_sampling(p_rare, proposals, is_rows, n1000_ests):
         ax1.loglog(ns, [r["theory_se"] for r in sub], "--", color=color, alpha=0.6)
     ax1.set(
         xlabel="Sample size N", ylabel="RMSE (solid: empirical, dashed: theory)",
-        title='Importance Sampling: P("Not" | "ROMEO:\n")',
+        title=r'Importance Sampling: P("Not" | "ROMEO:\n")',
     )
     ax1.grid(alpha=0.3)
     ax1.legend()

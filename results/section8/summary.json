@@ -35,7 +35,7 @@
     "all_pairs_bonf_significant": true,
     "practically_important_pairs": 5,
     "passage_vifs": {
-      "Char Ensemble \u2212 Trigram": 3.14300059025715,
+      "Char Ensemble \u2212 Trigram": 3.143000590257151,
       "Word Ensemble \u2212 Bigram": 1.5270609860324191
     },
     "mcnemar_h0_reject_chi2": {

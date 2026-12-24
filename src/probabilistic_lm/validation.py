@@ -14,7 +14,13 @@ _STD_NORMAL = NormalDist(0.0, 1.0)
 def collect_passage_nlls(model, encoded_passages, include_eos=True):
     """Return a list of 1D arrays holding per-token NLL (-ln p) for each non-empty passage."""
     ctx_len = model.order - 1 if hasattr(model, "order") else 1
-    prob = model.prob if hasattr(model, "prob") else (lambda t, h, fn=make_prob_fn(model): fn(h)[t])
+    if hasattr(model, "prob"):
+        prob = model.prob
+    else:
+        prob_fn = make_prob_fn(model)
+
+        def prob(target, history):
+            return prob_fn(history)[target]
 
     passage_nlls = []
     for passage in encoded_passages:
