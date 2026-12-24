@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 6 · Monte Carlo and uncertainty</title>
+<style>
+@page {size:A4;margin:0}
+:root {--ink:#192634;--navy:#152c48;--blue:#243b65;--muted:#5f6c78;--accent:#b4854f;--hair:#dbe1e4;--paper:#fbfaf7;--soft:#f3f5f6}
+* {box-sizing:border-box}
+body {margin:0;background:#eceff0;color:var(--ink);font:14px/1.65 "DejaVu Sans",Arial,sans-serif}
+.page {position:relative;background:var(--paper);width:min(100%,210mm);min-height:297mm;margin:16px auto;padding:16mm 21mm 13mm;box-shadow:0 8px 32px #2933481a;display:flex;flex-direction:column}
+.page::before {content:"";position:absolute;inset:0 0 auto;height:4mm;background:linear-gradient(90deg,#243a62 72%,#bb8f54 72%)}
+.head-bar,.footer {display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:10px;color:var(--muted)}
+.head-bar {border-bottom:1px solid var(--hair);padding-bottom:10px;margin-bottom:21px;font-weight:600}
+.heading-label,.page-num {font:700 11px Consolas,"DejaVu Sans Mono",monospace}
+.heading-label {color:#986f43;letter-spacing:.08em;text-transform:uppercase}
+h1,h2 {color:var(--navy);line-height:1.2}
+h1,.page-title {font-size:32px;margin:4px 0 11px;letter-spacing:-.03em}
+h2 {font-size:16px;margin:16px 0 5px}
+p {margin:0 0 8px}
+h1+p {color:#455567}
+a {color:var(--blue);text-underline-offset:2px}
+code {font: .84em Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.boundary {display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin:10px 0 8px;padding:8px;background:#fff;border:1px solid var(--hair);border-radius:5px}
+.passage {min-width:0;background:var(--soft);border-radius:4px;overflow:hidden}
+.passage strong {display:block;background:#23354c;color:#eaf1fa;padding:4px 8px;font:700 11px Consolas,monospace}
+.passage code {display:block;padding:6px 8px}
+mark {background:#efdcc0;color:var(--ink);padding:1px 2px}
+figcaption {grid-column:1/-1;color:var(--muted);font-size:10px;text-align:center}
+table {border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+th,td {padding:5px 8px;border:1px solid #dce1e5}
+th {background:#e7ecf0;color:#243c57}
+.subtle-note {background:#eff2f3;border-left:3px solid #af8654;color:#374655;padding:8px 11px;font-size:12px;margin-bottom:10px}
+.subtle-note p {margin:0}
+.subtle-note+p {font-size:11px}
+.footer {margin-top:auto;border-top:1px solid var(--hair);padding-top:8px}
+.page-num {color:#273e5b}
+@media screen and (max-width:720px) {.page{margin:0;min-height:100vh;padding:32px 24px 20px}}
+@media screen and (max-width:490px) {.boundary{grid-template-columns:1fr}.head-bar{align-items:flex-start}th,td{padding:4px}}
+@media print {body{background:white;print-color-adjust:exact}.page{margin:0;box-shadow:none;padding-top:12mm;padding-bottom:8mm;min-height:0;display:block}.footer{margin-top:8px}.head-bar{margin-bottom:14px}h2{break-after:avoid;margin-top:12px}figure,table,.subtle-note{break-inside:avoid}}
+
+
+
+math[display=block]{margin:7px auto;max-width:100%}
+.history-diagram{margin:14px 0;break-inside:avoid;overflow-x:auto}
+.history-diagram svg{display:block;width:100%;min-width:530px;height:auto;background:#fff;border:1px solid var(--hair);border-radius:5px;font:13px "DejaVu Sans",sans-serif}
+.history-diagram text{fill:var(--ink)}
+.history-diagram .diagram-label{font-size:11.5px;font-weight:700;fill:#455567}
+.history-diagram figcaption{margin-top:6px}
+.worked-example h2{font-size:25px;margin:4px 0 11px}
+.worked-example h3{font-size:15px;color:var(--navy)}
+.source-map table{font-size:11px;line-height:1.35}
+@media print{
+  body{font-size:12.5px;line-height:1.52}
+  .page{min-height:294mm;display:flex;padding-top:11mm;padding-bottom:8mm;break-after:page}
+  .page:last-child{break-after:auto}
+  .footer{margin-top:auto}
+  .source-map h2{margin-top:9px}
+  .source-map th,.source-map td{padding:3px 6px}
+}
+
+figure {margin:12px 0}
+figure img {display:block;width:100%;max-height:85mm;object-fit:contain}
+h3 {color:var(--navy)}
+@media print {a {text-decoration:none}}
+
+.concept-flow{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 13px;padding:0}
+.concept-flow li{flex:1 1 145px;padding:7px 10px;background:var(--soft);border-left:3px solid var(--accent);font-size:12px}
+.concept-flow strong,.concept-flow span{display:block}
+.concept-flow strong{color:var(--navy);margin-bottom:2px}
+@media print{.concept-flow{break-inside:avoid}}
+</style></head><body><main>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 6</div>
+<h1 id="monte-carlo-and-uncertainty">Monte Carlo and uncertainty</h1>
+<p>Chapter 4 computed a continuation’s probability by multiplying the
+model probabilities along its path. We can also generate continuations
+and count how often that path appears. How many draws does that take,
+and can we get a better estimate by changing what we sample?</p>
+<h2 id="draw-from-the-model-and-count-hits">1. Draw from the model and
+count hits</h2>
+<p>The training-fitted character Bayesian trigram
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>=</mo><mn>0.1</mn></mrow><annotation encoding="application/x-tex">\alpha=0.1</annotation></semantics></math>,
+vocabulary size 68) continues the prompt <code>ROMEO:\n</code>. For a
+target string
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>s</mi><mo>*</mo></msup><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>w</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>w</mi><mi>L</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">s^*=(w_1,\ldots,w_L)</annotation></semantics></math>,
+the exact probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>p</mi><mo>*</mo></msup><annotation encoding="application/x-tex">p^*</annotation></semantics></math>
+is the product of the conditional probabilities of its characters:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>p</mi><mo>*</mo></msup><mo>=</mo><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><munderover><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>L</mi></munderover><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>w</mi><mi>t</mi></msub><mo>∣</mo><mtext mathvariant="normal">prompt</mtext><mo>,</mo><msub><mi>w</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
+p^* = p(s^*) = \prod_{t=1}^{L} p(w_t\mid\text{prompt},w_{&lt;t}).
+</annotation></semantics></math></p>
+<p>Generate
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+independent continuations of length
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>.
+The indicator
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>I</mi><mi>m</mi></msub><annotation encoding="application/x-tex">I_m</annotation></semantics></math>
+equals one when draw
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>
+matches the whole target. The hit rate estimates
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>p</mi><mo>*</mo></msup><annotation encoding="application/x-tex">p^*</annotation></semantics></math>:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo>=</mo><mfrac><mn>1</mn><mi>N</mi></mfrac><munderover><mo>∑</mo><mrow><mi>m</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><msub><mi>I</mi><mi>m</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><mi>E</mi><mrow><mo stretchy="true" form="prefix">[</mo><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><msup><mi>p</mi><mo>*</mo></msup><mo>,</mo><mspace width="2.0em"></mspace><mo>Var</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mfrac><mrow><msup><mi>p</mi><mo>*</mo></msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><msup><mi>p</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mi>N</mi></mfrac><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\hat p_N=\frac{1}{N}\sum_{m=1}^{N} I_m,\qquad
+E[\hat p_N]=p^*,\qquad
+\operatorname{Var}(\hat p_N)=\frac{p^*(1-p^*)}{N}.
+</annotation></semantics></math></p>
+<p>Bias is the estimate’s mean minus the exact probability. Variance
+measures the spread around that mean, and RMSE combines both through
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mrow><mi mathvariant="normal">R</mi><mi mathvariant="normal">M</mi><mi mathvariant="normal">S</mi><mi mathvariant="normal">E</mi></mrow><mn>2</mn></msup><mo>=</mo><mo>Var</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mo>Bias</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">\mathrm{RMSE}^2=\operatorname{Var}(\hat p_N)+\operatorname{Bias}(\hat p_N)^2</annotation></semantics></math>.
+Here the theoretical bias is zero.</p>
+<p>The law of large numbers says the estimate converges to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>p</mi><mo>*</mo></msup><annotation encoding="application/x-tex">p^*</annotation></semantics></math>.
+The central limit theorem describes the shape across repeated trials.
+After centering by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>p</mi><mo>*</mo></msup><annotation encoding="application/x-tex">p^*</annotation></semantics></math>
+and dividing by the theoretical standard error, the estimates approach a
+standard normal distribution. With few expected hits, the possible hit
+rates are widely spaced and the normal approximation can be poor.</p>
+<p>For <code>Th</code>, the exact probability was 0.087277. With ten
+draws, the expected count is just 0.87, and the chance of zero hits is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><msup><mi>p</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mn>10</mn></msup><mo>≈</mo><mn>40</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">(1-p^*)^{10}\approx40\%</annotation></semantics></math>.
+The experiment used 500 independent trials per sample size, with random
+streams derived from seed 42.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">Draws</th>
+<th style="text-align: right;">Mean estimate</th>
+<th style="text-align: right;">Empirical RMSE</th>
+<th style="text-align: right;">Theory SE</th>
+<th style="text-align: right;">Trials with zero hits</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">0.08620</td>
+<td style="text-align: right;">0.08894</td>
+<td style="text-align: right;">0.08925</td>
+<td style="text-align: right;">39.8%</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">0.08810</td>
+<td style="text-align: right;">0.02880</td>
+<td style="text-align: right;">0.02822</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1,000</td>
+<td style="text-align: right;">0.08741</td>
+<td style="text-align: right;">0.00942</td>
+<td style="text-align: right;">0.00893</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">0.08744</td>
+<td style="text-align: right;">0.00292</td>
+<td style="text-align: right;">0.00282</td>
+<td style="text-align: right;">0%</td>
+</tr>
+</tbody>
+</table>
+<p>The small offsets of the trial means reflect finite repetition.
+Across the four sample sizes, the fitted log–log RMSE slope was −0.494,
+close to the predicted −0.5. For rollout estimates at a fixed event
+probability, that rate means roughly four times as many samples to halve
+the standard error.</p>
+<figure>
+<img src="../results/section6/clt_histograms.png"
+alt="Standardized hit-rate estimates for Th across 500 trials per sample size, compared with the standard normal curve." />
+<figcaption aria-hidden="true">Standardized hit-rate estimates for Th
+across 500 trials per sample size, compared with the standard normal
+curve.</figcaption>
+</figure>
+<footer class="footer"><span>Monte Carlo and uncertainty</span><span class="page-num">06 / 01</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="draw-rare-continuations-more-often">Draw rare continuations more
+often</h1>
+<h2 id="sample-from-a-proposal-and-reweight-each-hit">2. Sample from a
+proposal and reweight each hit</h2>
+<p>For <code>Not</code>, the exact probability is only 0.007730. Let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>
+be a proposal distribution over continuations with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">q(s^*)&gt;0</annotation></semantics></math>.
+A hit under
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>
+contributes
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p(s^*)/q(s^*)</annotation></semantics></math>
+and a miss contributes zero. Increasing the hit probability lowers the
+value of each hit in exactly the proportion needed to preserve the
+mean:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mrow><mi mathvariant="normal">I</mi><mi mathvariant="normal">S</mi></mrow></msub><mo>=</mo><mfrac><mn>1</mn><mi>N</mi></mfrac><munderover><mo>∑</mo><mrow><mi>m</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><mn>𝟏</mn><mo stretchy="false" form="prefix">{</mo><msup><mi>s</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></msup><mo>=</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="false" form="postfix">}</mo><mfrac><mrow><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac><mo>,</mo><mspace width="2.0em"></mspace><msup><mi>s</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></msup><mo>∼</mo><mi>q</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\hat p_{\mathrm{IS}}=\frac{1}{N}\sum_{m=1}^N
+\mathbf{1}\{s^{(m)}=s^*\}\frac{p(s^{(m)})}{q(s^{(m)})},
+\qquad s^{(m)}\sim q.
+</annotation></semantics></math></p>
+<p>The expected contribution is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mrow><mo stretchy="true" form="prefix">[</mo><msup><mi>p</mi><mo>*</mo></msup><mi>/</mi><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><msup><mi>p</mi><mo>*</mo></msup></mrow><annotation encoding="application/x-tex">q(s^*)[p^*/q(s^*)]=p^*</annotation></semantics></math>.
+Squaring the contribution before taking the expectation gives
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>p</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mi>/</mi><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">(p^*)^2/q(s^*)</annotation></semantics></math>.
+Subtract the squared mean and divide by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+to get</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mo>Var</mo><mi>q</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mover><mi>p</mi><mo accent="true">̂</mo></mover><mrow><mi mathvariant="normal">I</mi><mi mathvariant="normal">S</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mfrac><msup><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>p</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mi>N</mi></mfrac><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mn>1</mn><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac><mo>−</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\operatorname{Var}_q(\hat p_{\mathrm{IS}})
+=\frac{(p^*)^2}{N}\left(\frac{1}{q(s^*)}-1\right).
+</annotation></semantics></math></p>
+<ol class="concept-flow" aria-label="Importance sampling for a target continuation">
+<li>
+<strong>Draw under q</strong><span>Generate a full continuation.</span>
+</li>
+<li>
+<strong>Check the target</strong><span>A miss contributes zero.</span>
+</li>
+<li>
+<strong>Weight each hit</strong><span>Use its full-path ratio
+p/q.</span>
+</li>
+</ol>
+<p>The experiment compared three proposals, using 200 trials at each of
+the same four sample sizes.</p>
+<table>
+<colgroup>
+<col style="width: 30%" />
+<col style="width: 30%" />
+<col style="width: 40%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Proposal</th>
+<th>How it draws the next character</th>
+<th
+style="text-align: right;"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><mtext mathvariant="normal">Not</mtext><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">q(\text{Not})</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Naive Monte Carlo</td>
+<td>Draw from the original model. Every importance weight is 1.</td>
+<td style="text-align: right;">0.007730</td>
+</tr>
+<tr class="even">
+<td>Tilted</td>
+<td>At step
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>,
+put 40% of the mass on the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>-th
+target character and use the original model for the other 60%.</td>
+<td style="text-align: right;">0.189496</td>
+</tr>
+<tr class="odd">
+<td>Temperature</td>
+<td>Raise the model’s next-character probabilities to power
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mn>1.8</mn></mrow><annotation encoding="application/x-tex">1/1.8</annotation></semantics></math>
+and renormalize.</td>
+<td style="text-align: right;">0.002951</td>
+</tr>
+</tbody>
+</table>
+<p>The weight uses the <strong>full continuation</strong> probability
+under each distribution, computed along the sampled history. The tilted
+proposal should cut variance about 30-fold for this target. The
+temperature proposal spreads mass away from the target path, so the same
+formula predicts about 2.63 times the naive variance.</p>
+<figure>
+<img src="../results/section6/importance_sampling.png"
+alt="Tilting toward the target lowers RMSE at every tested sample size. The right panel compares repeated estimates at 1,000 draws." />
+<figcaption aria-hidden="true">Tilting toward the target lowers RMSE at
+every tested sample size. The right panel compares repeated estimates at
+1,000 draws.</figcaption>
+</figure>
+<p>With ten draws, the naive sampler missed in 96% of trials and the
+tilted sampler missed in 10%. The tilted estimate with 100 draws had
+RMSE 0.00163, below the naive result of 0.00255 with 1,000 draws. At
+1,000 draws, the temperature proposal had RMSE 0.00437. Its rarer hits
+carry larger weights, so a few hits can move the estimate substantially.
+The empirical error ratios vary across sample sizes because each uses a
+finite set of trials. For a language-model rollout study, the proposal
+needs to reach the sequences that contribute to the specific quantity
+being estimated.</p>
+<footer class="footer"><span>Monte Carlo and uncertainty</span><span class="page-num">06 / 02</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="estimate-a-training-gradient-from-fewer-pairs">Estimate a
+training gradient from fewer pairs</h1>
+<h2 id="draw-uniform-mini-batches">3. Draw uniform mini-batches</h2>
+<p>Chapter 3 used mini-batches to update a softmax bigram. Here the
+weights stay fixed so every gradient estimate can be compared with the
+same exact answer. The checkpoint comes from 300 full-batch gradient
+steps at learning rate 15 on the first 50 training passages, giving
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>M</mi><mo>=</mo><mn>8</mn><mo>,</mo><mn>544</mn></mrow><annotation encoding="application/x-tex">M=8{,}544</annotation></semantics></math>
+pairs. At zero initialization all pairs have the same gradient norm, so
+that checkpoint would hide the effect of sampling by norm.</p>
+<p>Pair
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>x</mi><mi>i</mi></msub><mo>,</mo><msub><mi>y</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">i=(x_i,y_i)</annotation></semantics></math>
+contributes a matrix
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>g</mi><mi>i</mi></msub><annotation encoding="application/x-tex">g_i</annotation></semantics></math>
+with only row
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>x</mi><mi>i</mi></msub><annotation encoding="application/x-tex">x_i</annotation></semantics></math>
+possibly nonzero. That row is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><msub><mi>x</mi><mi>i</mi></msub></msub><mo>−</mo><msub><mi>e</mi><msub><mi>y</mi><mi>i</mi></msub></msub></mrow><annotation encoding="application/x-tex">p_{x_i}-e_{y_i}</annotation></semantics></math>,
+where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>e</mi><msub><mi>y</mi><mi>i</mi></msub></msub><annotation encoding="application/x-tex">e_{y_i}</annotation></semantics></math>
+is the one-hot target vector. The full gradient
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>g</mi><annotation encoding="application/x-tex">g</annotation></semantics></math>
+and the population spread
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>S</mi><mn>2</mn></msup><annotation encoding="application/x-tex">S^2</annotation></semantics></math>
+are</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>g</mi><mo>=</mo><mfrac><mn>1</mn><mi>M</mi></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msub><mi>g</mi><mi>i</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><msup><mi>S</mi><mn>2</mn></msup><mo>=</mo><mfrac><mn>1</mn><mi>M</mi></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup><mo>−</mo><mo stretchy="false" form="prefix">∥</mo><mi>g</mi><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup><mi>.</mi></mrow><annotation encoding="application/x-tex">
+g=\frac1M\sum_{i=1}^M g_i,\qquad
+S^2=\frac1M\sum_{i=1}^M\lVert g_i\rVert_F^2-\lVert g\rVert_F^2.
+</annotation></semantics></math></p>
+<p>A uniform batch averages
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+pair gradients. With replacement, the draws are independent and their
+mean squared Frobenius error is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>S</mi><mn>2</mn></msup><mi>/</mi><mi>B</mi></mrow><annotation encoding="application/x-tex">S^2/B</annotation></semantics></math>.
+Without replacement, the error is multiplied by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><mo>−</mo><mi>B</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><mo>−</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">(M-B)/(M-1)</annotation></semantics></math>.
+Each distinct draw removes one pair from the remaining pool. A batch
+covering that pool exactly gives the full gradient.</p>
+<table>
+<thead>
+<tr class="header">
+<th style="text-align: right;">Batch size</th>
+<th style="text-align: right;">With replacement MSE</th>
+<th style="text-align: right;">Without replacement MSE</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">64</td>
+<td style="text-align: right;">0.01301</td>
+<td style="text-align: right;">0.01282</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1,024</td>
+<td style="text-align: right;">0.000811</td>
+<td style="text-align: right;">0.000714</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">4,096</td>
+<td style="text-align: right;">0.000200</td>
+<td style="text-align: right;">0.000105</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">8,544</td>
+<td style="text-align: right;">0.000096</td>
+<td style="text-align: right;">0 to numerical precision</td>
+</tr>
+</tbody>
+</table>
+<p>The 300 trials per batch size followed the theoretical curves. At
+batch size 64, RMS gradient error was about 0.114, nearly 24 times the
+full-gradient norm of 0.00478. The update is correct in expectation at
+this checkpoint. An individual batch can still point in a direction that
+raises the full training loss.</p>
+<h2 id="change-which-pairs-get-sampled">4. Change which pairs get
+sampled</h2>
+<p>Draw
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+indices independently with probabilities
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>q</mi><mi>i</mi></msub><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">q_i&gt;0</annotation></semantics></math>.
+The full gradient gives every pair weight
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mi>M</mi></mrow><annotation encoding="application/x-tex">1/M</annotation></semantics></math>,
+so compensate for the sampling probability with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><msub><mi>q</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1/(M q_i)</annotation></semantics></math>:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>g</mi><mo accent="true">̂</mo></mover><mo>=</mo><mfrac><mn>1</mn><mi>B</mi></mfrac><munderover><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover><mfrac><msub><mi>g</mi><msub><mi>i</mi><mi>b</mi></msub></msub><mrow><mi>M</mi><msub><mi>q</mi><msub><mi>i</mi><mi>b</mi></msub></msub></mrow></mfrac><mo>,</mo><mspace width="2.0em"></mspace><mi>E</mi><mrow><mo stretchy="true" form="prefix">[</mo><mover><mi>g</mi><mo accent="true">̂</mo></mover><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><mi>g</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\hat g=\frac1B\sum_{b=1}^{B}\frac{g_{i_b}}{M q_{i_b}},
+\qquad
+E[\hat g]=g.
+</annotation></semantics></math></p>
+<p>Its MSE is the single-draw second moment minus the squared mean,
+divided by the batch size:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo stretchy="false" form="prefix">∥</mo><mover><mi>g</mi><mo accent="true">̂</mo></mover><mo>−</mo><mi>g</mi><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup><mo>=</mo><mfrac><mn>1</mn><mi>B</mi></mfrac><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mn>1</mn><msup><mi>M</mi><mn>2</mn></msup></mfrac><munder><mo>∑</mo><mi>i</mi></munder><mfrac><mrow><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup></mrow><msub><mi>q</mi><mi>i</mi></msub></mfrac><mo>−</mo><mo stretchy="false" form="prefix">∥</mo><mi>g</mi><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
+E\lVert\hat g-g\rVert_F^2
+=\frac1B\left(\frac1{M^2}\sum_i\frac{\lVert g_i\rVert_F^2}{q_i}
+-\lVert g\rVert_F^2\right).
+</annotation></semantics></math></p>
+<p>Cauchy–Schwarz gives
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mo>∑</mo><mi>i</mi></msub><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup><mi>/</mi><msub><mi>q</mi><mi>i</mi></msub><mo>≥</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><msub><mo>∑</mo><mi>i</mi></msub><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msub><mo stretchy="false" form="postfix">∥</mo><mi>F</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">\sum_i\lVert g_i\rVert_F^2/q_i\ge(\sum_i\lVert g_i\rVert_F)^2</annotation></semantics></math>,
+with equality when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>i</mi></msub><annotation encoding="application/x-tex">q_i</annotation></semantics></math>
+is proportional to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msub><mo stretchy="false" form="postfix">∥</mo><mi>F</mi></msub></mrow><annotation encoding="application/x-tex">\lVert g_i\rVert_F</annotation></semantics></math>
+for the nonzero gradients. Dropping the correction instead changes the
+mean to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mo>∑</mo><mi>i</mi></msub><msub><mi>q</mi><mi>i</mi></msub><msub><mi>g</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">\sum_i q_i g_i</annotation></semantics></math>.
+In that case MSE includes a squared bias that does not shrink with batch
+size.</p>
+<footer class="footer"><span>Monte Carlo and uncertainty</span><span class="page-num">06 / 03</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="how-much-did-reweighting-help">How much did reweighting
+help?</h1>
+<p>The four schemes were evaluated over 300 trials per batch size. The
+largest tested non-uniform batch gives a clear view of the bias
+term.</p>
+<table>
+<colgroup>
+<col style="width: 30%" />
+<col style="width: 30%" />
+<col style="width: 40%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Scheme</th>
+<th>Sampling and weighting</th>
+<th style="text-align: right;">MSE at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>4</mn><mo>,</mo><mn>096</mn></mrow><annotation encoding="application/x-tex">B=4{,}096</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Uniform</td>
+<td>Equal probability per pair, plain average</td>
+<td style="text-align: right;">0.000202</td>
+</tr>
+<tr class="even">
+<td>Gradient norm</td>
+<td>Sample in proportion to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msub><mo stretchy="false" form="postfix">∥</mo><mi>F</mi></msub></mrow><annotation encoding="application/x-tex">\lVert g_i\rVert_F</annotation></semantics></math>,
+apply
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><msub><mi>q</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1/(M q_i)</annotation></semantics></math></td>
+<td style="text-align: right;">0.000194</td>
+</tr>
+<tr class="odd">
+<td>Uncorrected gradient norm</td>
+<td>Use the same proposal, plain average</td>
+<td style="text-align: right;">0.000389</td>
+</tr>
+<tr class="even">
+<td>Mismatched proposal</td>
+<td>Sample in proportion to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">∥</mo><msub><mi>g</mi><mi>i</mi></msub><msubsup><mo stretchy="false" form="postfix">∥</mo><mi>F</mi><mn>2</mn></msubsup></mrow><annotation encoding="application/x-tex">1/\lVert g_i\rVert_F^2</annotation></semantics></math>,
+apply
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><msub><mi>q</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1/(M q_i)</annotation></semantics></math></td>
+<td style="text-align: right;">0.000412</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="../results/section6/gradient_variance.png"
+alt="Gradient MSE by batch size at a fixed checkpoint. Panels compare uniform sampling with and without replacement and the four non-uniform experiment schemes." />
+<figcaption aria-hidden="true">Gradient MSE by batch size at a fixed
+checkpoint. Panels compare uniform sampling with and without replacement
+and the four non-uniform experiment schemes.</figcaption>
+</figure>
+<p>The norm-based proposal reduced theoretical variance by about 4%. The
+per-pair norms were fairly close to one another at this checkpoint, with
+a coefficient of variation of 0.208, so uniform sampling was already
+close to the variance-minimizing proposal. The mismatched proposal
+favored small gradients and assigned large weights to the larger
+gradients it drew less often. Its MSE was about twice the uniform
+result.</p>
+<p>The uncorrected scheme’s squared bias was about 0.000174, accounting
+for 45% of its MSE at this batch size. A larger batch reduces the random
+spread around the proposal-weighted mean. Training that oversamples rare
+or difficult examples faces the same choice between preserving the
+original objective with weights and changing the objective
+intentionally.</p>
+<footer class="footer"><span>Monte Carlo and uncertainty</span><span class="page-num">06 / 04</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="methods-and-source-files">Methods and source files</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function or class</th>
+<th>Role in this chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/count_models.py"><code>NGramModel</code></a></td>
+<td>Supplies conditional character probabilities from the fitted
+trigram.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>exact_sequence_prob</code>,
+<code>proposal_sequence_prob</code></a></td>
+<td>Multiply conditionals along a fixed continuation under the model or
+proposal.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>sample_sequences_with_weights</code></a></td>
+<td>Draw continuations and track the model-to-proposal ratio.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>make_tilted_proposal</code>,
+<code>make_temp_proposal</code></a></td>
+<td>Construct the target-tilted and temperature proposals.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>importance_sampling_estimate</code>,
+<code>trial_summary</code></a></td>
+<td>Average weighted outcomes and summarize repeated estimates against
+the exact value.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/softmax_bigram.py"><code>SoftmaxBigramModel</code></a></td>
+<td>Supplies the checkpoint and the exact batch gradient.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>per_example_grad_norms</code>,
+<code>minibatch_gradient</code></a></td>
+<td>Compute pairwise gradient norms and draw uniform mini-batches.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>weighted_gradient_estimate</code>,
+<code>expected_biased_gradient</code></a></td>
+<td>Compute proposal-sampled estimates and the mean of the uncorrected
+estimator.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/monte_carlo.py"><code>theoretical_minibatch_variance</code>,
+<code>theoretical_is_grad_variance</code></a></td>
+<td>Compute the uniform and importance-weighted variances used for
+comparison.</td>
+</tr>
+</tbody>
+</table>
+<p>Run <a
+href="../experiments/sec06_monte_carlo.py"><code>sec06_monte_carlo.py</code></a>
+from the model repository with
+<code>PYTHONPATH=src .venv/bin/python experiments/sec06_monte_carlo.py</code>.
+The <a href="../results/section6/">saved outputs</a> include the full
+sample-size and batch-size sweeps.</p>
+<h2 id="worked-example-one-hit-under-a-different-sampler">Worked example
+· One hit under a different sampler</h2>
+<p>Suppose a toy model gives a two-character target probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>p</mi><mo>*</mo></msup><mo>=</mo><mn>0.02</mn></mrow><annotation encoding="application/x-tex">p^*=0.02</annotation></semantics></math>.
+A proposal makes the same target ten times as likely, so
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>s</mi><mo>*</mo></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mn>0.20</mn></mrow><annotation encoding="application/x-tex">q(s^*)=0.20</annotation></semantics></math>.
+In five draws, suppose the second draw is the only hit.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Outcome</th>
+<th style="text-align: right;">Model probability</th>
+<th style="text-align: right;">Proposal probability</th>
+<th style="text-align: right;">Contribution to the sum</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Target</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">0.20</td>
+<td
+style="text-align: right;"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.02</mn><mi>/</mi><mn>0.20</mn><mo>=</mo><mn>0.10</mn></mrow><annotation encoding="application/x-tex">0.02/0.20=0.10</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td>Any other outcome</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p>The raw proposal hit rate is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mn>5</mn><mo>=</mo><mn>0.20</mn></mrow><annotation encoding="application/x-tex">1/5=0.20</annotation></semantics></math>.
+The weighted estimate for the model is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>0</mn><mo>+</mo><mn>0.10</mn><mo>+</mo><mn>0</mn><mo>+</mo><mn>0</mn><mo>+</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>5</mn><mo>=</mo><mn>0.02</mn></mrow><annotation encoding="application/x-tex">(0+0.10+0+0+0)/5=0.02</annotation></semantics></math>.
+This trial happens to recover the exact answer. Over repeated trials,
+the model sampler would miss on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mn>0.98</mn><mn>5</mn></msup><mo>≈</mo><mn>90</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">0.98^5\approx90\%</annotation></semantics></math>
+of runs. The proposal misses on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mn>0.80</mn><mn>5</mn></msup><mo>≈</mo><mn>33</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">0.80^5\approx33\%</annotation></semantics></math>.
+More trials contain a hit, and each hit has a smaller contribution.</p>
+<footer class="footer"><span>Monte Carlo and uncertainty</span><span class="page-num">06 / 05</span></footer>
+</section>
+</main></body></html>

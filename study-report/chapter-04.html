@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 4 · Text generation and decoding</title>
+<style>
+@page {size:A4;margin:0}
+:root {--ink:#192634;--navy:#152c48;--blue:#243b65;--muted:#5f6c78;--accent:#b4854f;--hair:#dbe1e4;--paper:#fbfaf7;--soft:#f3f5f6}
+* {box-sizing:border-box}
+body {margin:0;background:#eceff0;color:var(--ink);font:14px/1.65 "DejaVu Sans",Arial,sans-serif}
+.page {position:relative;background:var(--paper);width:min(100%,210mm);min-height:297mm;margin:16px auto;padding:16mm 21mm 13mm;box-shadow:0 8px 32px #2933481a;display:flex;flex-direction:column}
+.page::before {content:"";position:absolute;inset:0 0 auto;height:4mm;background:linear-gradient(90deg,#243a62 72%,#bb8f54 72%)}
+.head-bar,.footer {display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:10px;color:var(--muted)}
+.head-bar {border-bottom:1px solid var(--hair);padding-bottom:10px;margin-bottom:21px;font-weight:600}
+.heading-label,.page-num {font:700 11px Consolas,"DejaVu Sans Mono",monospace}
+.heading-label {color:#986f43;letter-spacing:.08em;text-transform:uppercase}
+h1,h2 {color:var(--navy);line-height:1.2}
+h1,.page-title {font-size:32px;margin:4px 0 11px;letter-spacing:-.03em}
+h2 {font-size:16px;margin:16px 0 5px}
+p {margin:0 0 8px}
+h1+p {color:#455567}
+a {color:var(--blue);text-underline-offset:2px}
+code {font: .84em Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.boundary {display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin:10px 0 8px;padding:8px;background:#fff;border:1px solid var(--hair);border-radius:5px}
+.passage {min-width:0;background:var(--soft);border-radius:4px;overflow:hidden}
+.passage strong {display:block;background:#23354c;color:#eaf1fa;padding:4px 8px;font:700 11px Consolas,monospace}
+.passage code {display:block;padding:6px 8px}
+mark {background:#efdcc0;color:var(--ink);padding:1px 2px}
+figcaption {grid-column:1/-1;color:var(--muted);font-size:10px;text-align:center}
+table {border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+th,td {padding:5px 8px;border:1px solid #dce1e5}
+th {background:#e7ecf0;color:#243c57}
+.subtle-note {background:#eff2f3;border-left:3px solid #af8654;color:#374655;padding:8px 11px;font-size:12px;margin-bottom:10px}
+.subtle-note p {margin:0}
+.subtle-note+p {font-size:11px}
+.footer {margin-top:auto;border-top:1px solid var(--hair);padding-top:8px}
+.page-num {color:#273e5b}
+@media screen and (max-width:720px) {.page{margin:0;min-height:100vh;padding:32px 24px 20px}}
+@media screen and (max-width:490px) {.boundary{grid-template-columns:1fr}.head-bar{align-items:flex-start}th,td{padding:4px}}
+@media print {body{background:white;print-color-adjust:exact}.page{margin:0;box-shadow:none;padding-top:12mm;padding-bottom:8mm;min-height:0;display:block}.footer{margin-top:8px}.head-bar{margin-bottom:14px}h2{break-after:avoid;margin-top:12px}figure,table,.subtle-note{break-inside:avoid}}
+
+
+h3{font-size:14px;color:var(--navy)}
+math[display=block]{margin:7px auto;max-width:100%}
+.probability-tree{margin:14px 0;break-inside:avoid;overflow-x:auto}
+.probability-tree svg{display:block;width:100%;min-width:515px;height:auto;background:#fff;border:1px solid var(--hair);border-radius:5px;color:var(--ink);font:14px "DejaVu Sans",sans-serif}
+.probability-tree text{fill:currentColor}
+.probability-tree .branch-prob,.probability-tree .tree-note{font-size:12px;fill:#455567}
+.probability-tree .leaf-token{font-weight:700}
+.probability-tree figcaption{margin-top:6px}
+.worked-example h2{font-size:25px;margin:4px 0 11px}
+.source-map table{font-size:11px;line-height:1.35}
+@media print{
+  body{font-size:12.5px;line-height:1.52}
+  .page{min-height:294mm;display:flex;padding-top:11mm;padding-bottom:8mm;break-after:page}
+  .page:last-child{break-after:auto}
+  .footer{margin-top:auto}
+  .source-map h2{margin-top:9px}
+  .source-map th,.source-map td{padding:3px 6px}
+}
+</style>
+</head><body><main>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 4</div>
+<h1 id="text-generation-and-decoding">Text generation and decoding</h1>
+<p>After <code>ROMEO:\n</code>, the character model gives each possible next character a probability. Once the decoder chooses a character, that choice changes the context for the next prediction. A continuation can start with a less likely character and still have a higher probability by the time it ends. How much of that future should the decoder consider before it commits?</p>
+<h2 id="score-a-continuation">Score a continuation</h2>
+<p>For a prompt <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math> generated tokens <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>w</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>w</mi><mi>L</mi></msub></mrow><annotation encoding="application/x-tex">w_1,\ldots,w_L</annotation></semantics></math>, the chain rule multiplies the successive next-token probabilities. Taking logs turns that product into a sum:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>w</mi><mrow><mn>1</mn><mo>:</mo><mi>L</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>L</mi></munderover><mo>log</mo><msub><mi>P</mi><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">l</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>w</mi><mi>t</mi></msub><mo>∣</mo><mi>x</mi><mo>,</mo><msub><mi>w</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">S(w_{1:L})=\sum_{t=1}^{L}\log P_{\mathrm{model}}(w_t\mid x,w_{&lt;t}).</annotation></semantics></math></p>
+<p>Each term uses the prompt and the generated prefix. Maximizing <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math> also maximizes the sequence probability because the logarithm preserves order. An exact search over <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>V</mi><annotation encoding="application/x-tex">V</annotation></semantics></math> choices at each of <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math> steps can require scoring <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>V</mi><mi>L</mi></msup><annotation encoding="application/x-tex">V^L</annotation></semantics></math> continuations. Greedy commits to one prefix. Beam search keeps several in play. The sampling methods draw a token from a distribution at each step.</p>
+<h2 id="choose-a-token-then-score-it-under-the-model">Choose a token, then score it under the model</h2>
+<p>Chapter 3 supplies the logits directly from a softmax bigram row. A count model supplies <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mi>i</mi></msub><mo>=</mo><mo>log</mo><mi>P</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>i</mi><mo>∣</mo><mi>x</mi><mo>,</mo><msub><mi>w</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">z_i=\log P(i\mid x,w_{&lt;t})</annotation></semantics></math>, with <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mi>i</mi></msub><mo>=</mo><mo>−</mo><mi>∞</mi></mrow><annotation encoding="application/x-tex">z_i=-\infty</annotation></semantics></math> for zero probability. The adapter gives both models the same interface.</p>
+<p>Before selection, a mask excludes <code>&lt;BOS&gt;</code> and <code>&lt;UNK&gt;</code> and blocks <code>&lt;EOS&gt;</code> until the minimum length is reached. A sampler renormalizes over the candidates it can draw. The score <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math> still uses the original model probabilities. If the only allowed tokens have model probabilities 0.4 and 0.1, the sampler draws the first with probability 0.8, but the sequence score adds <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ln</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.4</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\ln(0.4)</annotation></semantics></math>. This keeps scores comparable across decoders using the same model.</p>
+
+<footer class="footer"><span>Text generation and decoding</span><span class="page-num">01 / 05</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 4</div>
+<h1 id="six-ways-to-choose-the-next-token">Six ways to choose the next token</h1>
+<h2 id="greedy">1. Greedy</h2>
+<p>Take the allowed token with the largest score and append it to the prefix. The experiment breaks ties by lowest token ID. One choice can put the model into a cycle: if a familiar context leads back to itself, greedy makes the same choices each time it returns.</p>
+<h2 id="beam-search">2. Beam search</h2>
+<p>At each step, expand the surviving prefixes and keep the best <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math> candidates. Here each prefix contributes at most its best <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math> allowed extensions. Rank each candidate by <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>w</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><msup><mi>t</mi><mi>γ</mi></msup></mrow><annotation encoding="application/x-tex">S(w_{1:t})/t^\gamma</annotation></semantics></math>, where <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>γ</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\gamma=0</annotation></semantics></math> uses the cumulative log probability and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>γ</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">\gamma=1</annotation></semantics></math> uses the mean. For candidates of equal length, the denominator is the same, so both settings give the same ranking. With width 1 and the experiment’s tie rule, beam search makes the same choices as greedy. A prefix that falls off the beam cannot re-enter it.</p>
+<h2 id="random-sampling">3. Random sampling</h2>
+<p>Draw from the model probabilities after masking and renormalizing, then append the draw and recompute the next distribution. Even an allowed token with small positive probability can be drawn. A fixed seed makes one run reproducible.</p>
+<h2 id="temperature-sampling">4. Temperature sampling</h2>
+<p>Apply softmax to the allowed logits divided by <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">T&gt;0</annotation></semantics></math>:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>q</mi><mi>T</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>i</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mfrac><mrow><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>z</mi><mi>i</mi></msub><mi>/</mi><mi>T</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><mi>A</mi></mrow></munder><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>z</mi><mi>j</mi></msub><mi>/</mi><mi>T</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac><mo>,</mo><mspace width="2.0em"></mspace><mi>i</mi><mo>∈</mo><mi>A</mi><mo>,</mo></mrow><annotation encoding="application/x-tex">q_T(i)=\frac{\exp(z_i/T)}{\sum_{j\in A}\exp(z_j/T)},\qquad i\in A,</annotation></semantics></math></p>
+<p>where <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>A</mi><annotation encoding="application/x-tex">A</annotation></semantics></math> is the set of allowed tokens. At <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">T=1</annotation></semantics></math> this gives random sampling. Lowering <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>T</mi><annotation encoding="application/x-tex">T</annotation></semantics></math> widens relative logit gaps and concentrates mass on higher-scoring tokens. Raising it flattens the distribution over tokens with positive model probability.</p>
+<h2 id="top-k-sampling">5. Top-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> sampling</h2>
+<p>Keep the <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> highest-probability candidates and renormalize their mass before drawing. The cutoff is a count. A fixed <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> can keep most of the probability in one context and much less in another. With <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">k=2</annotation></semantics></math>, it keeps two candidates whether their combined mass is 0.99 or 0.40.</p>
+<h2 id="top-p-sampling">6. Top-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> sampling</h2>
+<p>Sort candidates by probability and keep the smallest prefix whose cumulative mass reaches <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>. Then renormalize and draw. For probabilities <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.70</mn><mo>,</mo><mn>0.20</mn><mo>,</mo><mn>0.10</mn><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(0.70,0.20,0.10)</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>=</mo><mn>0.80</mn></mrow><annotation encoding="application/x-tex">p=0.80</annotation></semantics></math>, keep the first two candidates. Their sampling probabilities are <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.70</mn><mi>/</mi><mn>0.90</mn></mrow><annotation encoding="application/x-tex">0.70/0.90</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.20</mn><mi>/</mi><mn>0.90</mn></mrow><annotation encoding="application/x-tex">0.20/0.90</annotation></semantics></math>. With a more concentrated row, the same threshold could keep just one token.</p>
+
+<footer class="footer"><span>Text generation and decoding</span><span class="page-num">02 / 05</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 4</div>
+<h1 id="high-probability-can-produce-a-loop">High probability can produce a loop</h1>
+<p>We expected search to find high-scoring repetitions and high temperature to increase diversity. All six strategies continued the same prompt, <code>ROMEO:\n</code>, within each model. The character Bayesian trigram (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>=</mo><mn>0.1</mn></mrow><annotation encoding="application/x-tex">\alpha=0.1</annotation></semantics></math>) generated 160 character tokens and the word Bayesian bigram (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>=</mo><mn>0.001</mn></mrow><annotation encoding="application/x-tex">\alpha=0.001</annotation></semantics></math>) generated 50 word-tokenizer tokens, including spaces and punctuation. Stochastic settings used 20 seeds, 42–61.</p>
+<p>Mean NLL is <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>−</mo><mi>S</mi><mi>/</mi><mi>L</mi></mrow><annotation encoding="application/x-tex">-S/L</annotation></semantics></math> in nats per token. Distinct-3 divides the number of distinct token triples by the number of overlapping three-token windows in a continuation. The table averages that ratio over trials. Read each model’s columns together. Their tokens and generation lengths differ.</p>
+<table>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Strategy</th>
+<th style="text-align: right;">Char NLL</th>
+<th style="text-align: right;">Char distinct-3</th>
+<th style="text-align: right;">Word NLL</th>
+<th style="text-align: right;">Word distinct-3</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Greedy</td>
+<td style="text-align: right;">1.0098</td>
+<td style="text-align: right;">0.032</td>
+<td style="text-align: right;">1.7116</td>
+<td style="text-align: right;">0.062</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Beam (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>5</mn></mrow><annotation encoding="application/x-tex">B=5</annotation></semantics></math>)</td>
+<td style="text-align: right;">1.0040</td>
+<td style="text-align: right;">0.044</td>
+<td style="text-align: right;">1.7116</td>
+<td style="text-align: right;">0.062</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Random (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">T=1</annotation></semantics></math>)</td>
+<td style="text-align: right;">2.1452</td>
+<td style="text-align: right;">0.916</td>
+<td style="text-align: right;">5.5344</td>
+<td style="text-align: right;">0.988</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Temperature (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1.5</mn></mrow><annotation encoding="application/x-tex">T=1.5</annotation></semantics></math>)</td>
+<td style="text-align: right;">3.1294</td>
+<td style="text-align: right;">0.983</td>
+<td style="text-align: right;">9.3202</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Top-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mn>20</mn></mrow><annotation encoding="application/x-tex">k=20</annotation></semantics></math>)</td>
+<td style="text-align: right;">2.0281</td>
+<td style="text-align: right;">0.901</td>
+<td style="text-align: right;">2.4095</td>
+<td style="text-align: right;">0.831</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Top-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>=</mo><mn>0.9</mn></mrow><annotation encoding="application/x-tex">p=0.9</annotation></semantics></math>)</td>
+<td style="text-align: right;">1.8180</td>
+<td style="text-align: right;">0.877</td>
+<td style="text-align: right;">4.2856</td>
+<td style="text-align: right;">0.981</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Real validation excerpts</td>
+<td style="text-align: right;">2.0441</td>
+<td style="text-align: right;">0.897</td>
+<td style="text-align: right;">4.1427</td>
+<td style="text-align: right;">0.964</td>
+</tr>
+</tbody>
+</table>
+<p>Character greedy starts <code>The the the the the …</code>. Each trip around the loop adds familiar transitions with little new text. With beams of width 2 and 3, <code>That</code> pushes <code>The</code> out of the search early. Both beams reach the same loop, but their opening costs them 1.0105 nats per character token overall versus 1.0098 for greedy.</p>
+<p>At <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1.5</mn></mrow><annotation encoding="application/x-tex">T=1.5</annotation></semantics></math>, the word runs round to a distinct-3 of 1.000, yet a sample begins <code>Elevendemesnespatesconcord…</code>. Spaces are separate tokens, so a draw can jump directly from one word token to another. Distinct-3 rewards new triples even when they are hard to read.</p>
+<p>Top-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> at 0.9 lands near the validation excerpts on both metrics for both models. The excerpts are the first 160 character tokens of 213 validation passages or the first 50 word-tokenizer tokens of 267 passages. They start from <code>&lt;BOS&gt;</code> and can contain <code>&lt;UNK&gt;</code>, so they give a reference range under different starting and masking conditions. These numbers tell us about probability and repetition. The sample text shows where those measures miss readability.</p>
+<p><a href="../results/section4/comparison.csv">Full comparison</a> · <a href="../results/section4/prob_vs_diversity.png">Probability and diversity plot</a> · <a href="../results/section4/parameter_sweeps.png">Parameter sweeps</a> · <a href="../results/section4/samples.json">Sample continuations</a></p>
+
+<footer class="footer"><span>Text generation and decoding</span><span class="page-num">03 / 05</span></footer>
+</section>
+<section class="page source-map">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 4</div>
+<h1 id="why-the-beam-kept-going">Why the beam kept going</h1>
+<p>When completed and unfinished sequences of different lengths compete, cumulative log probability can favor an early stop. Every extra token adds a nonpositive term. Dividing by length changes that comparison. The unit test isolates the effect: with width 3, the unnormalized beam returns <code>[EOS]</code>, while normalization returns four <code>A</code> tokens in the same toy model.</p>
+<p>The corpus experiment allowed <code>&lt;EOS&gt;</code> from the first step and kept the same length caps. The toy result suggested an early-stop effect in the unnormalized beam. Both beam settings reached the cap on both models, as did greedy.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Strategy</th>
+<th style="text-align: right;">Character mean length</th>
+<th style="text-align: right;">Character stop rate</th>
+<th style="text-align: right;">Word mean length</th>
+<th style="text-align: right;">Word stop rate</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Greedy</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Beam (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>5</mn><mo>,</mo><mi>γ</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">B=5,\gamma=0</annotation></semantics></math>)</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Beam (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>5</mn><mo>,</mo><mi>γ</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">B=5,\gamma=1</annotation></semantics></math>)</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Random (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">T=1</annotation></semantics></math>)</td>
+<td style="text-align: right;">85.55</td>
+<td style="text-align: right;">85%</td>
+<td style="text-align: right;">37.85</td>
+<td style="text-align: right;">45%</td>
+</tr>
+</tbody>
+</table>
+<p>Chapter 0’s passage splitter keeps the blank-line separator at the end of each passage. That puts <code>&lt;EOS&gt;</code> immediately after the separator in training. After <code>\n\n</code>, the learned stop probability was about 0.999 for the character trigram and 0.998 for the word bigram. After the context ending in <code>the</code>, it was about <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4.3</mn><mo>×</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup></mrow><annotation encoding="application/x-tex">4.3\times10^{-6}</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>7.1</mn><mo>×</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>9</mn></mrow></msup></mrow><annotation encoding="application/x-tex">7.1\times10^{-9}</annotation></semantics></math>, respectively. Search stayed in the loop. Random draws sometimes reached the blank-line context where stopping was likely. Length normalization changes how the beam ranks endings it has found. The contexts it reaches determine which endings are available to rank.</p>
+<p><a href="../results/section4/eos_length_bias.csv">Stopping results</a> · <a href="../results/section4/summary.json">Transition diagnostics</a></p>
+<h2 id="methods-and-source-files">Methods and source files</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function or class</th>
+<th style="text-align: left;">What it does here</th>
+<th style="text-align: left;">Source file</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>make_logit_fn</code>, <code>mask_logits</code></td>
+<td style="text-align: left;">Share a score interface and enforce token exclusions.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>pick_greedy_id</code>, <code>greedy_decode</code></td>
+<td style="text-align: left;">Choose one allowed token, with a reproducible tie rule.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>beam_search_decode</code></td>
+<td style="text-align: left;">Expand, score, and prune prefixes, retaining finished candidates.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>sample_decode</code>, <code>logits_to_probs</code></td>
+<td style="text-align: left;">Build the sampling distribution and draw a token.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>top_k_probs</code>, <code>top_p_probs</code></td>
+<td style="text-align: left;">Filter by token count or cumulative mass and renormalize.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>build_counterexample_model</code>, <code>brute_force_decode</code></td>
+<td style="text-align: left;">Build the toy model and check the best complete sequence.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>distinct_ngram_ratio</code></td>
+<td style="text-align: left;">Measure how many generated token windows are unique.</td>
+<td style="text-align: left;"><a href="../src/probabilistic_lm/decoding.py">decoding.py</a></td>
+</tr>
+</tbody>
+</table>
+<p><a href="../../internship-statistics-project.pdf">Assignment handout</a> · <a href="../../.agents/STUDY_GUIDE.md#section-4--text-generation--decoding">Study guide</a> · <a href="../report.md#4-text-generation-and-decoding">Results report</a> · <a href="../experiments/sec04_decoding.py">Experiment</a> · <a href="../tests/test_decoding.py">Tests</a></p>
+
+<footer class="footer"><span>Text generation and decoding</span><span class="page-num">04 / 05</span></footer>
+</section>
+<section class="page worked-example">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 4</div>
+<h2 id="worked-example">Worked example · The best first token can lose</h2>
+<p>Use the existing two-step model with tokens <code>a</code>, <code>b</code>, and <code>c</code>. Read each group from the first-token probability through the conditional probabilities to the joint scores. Each leaf multiplies its two branch probabilities.</p>
+<figure class="probability-tree">
+<svg viewBox="0 0 630 262" role="img" aria-labelledby="tree-title tree-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="tree-title">
+All nine two-token continuations
+</title>
+<desc id="tree-desc">First-token probabilities for a, b, and c are 0.40, 0.35, and 0.25. Width two prunes c, whose continuation ca has the highest joint probability, 0.2250.</desc> <rect x="279" y="8" width="72" height="27" rx="4" fill="#e7ecf0"/> <text x="315" y="26" text-anchor="middle">Prompt</text> <path d="M315 35 V49 H111 V67" fill="none" stroke="#718092"/> <rect x="45" y="67" width="132" height="30" rx="4" fill="#e7ecf0"/> <text x="111" y="87" text-anchor="middle">a · 0.40</text> <path d="M111 97 V118 H51 V142" fill="none" stroke="#718092"/> <text x="51" y="158" text-anchor="middle" class="branch-prob">0.35</text> <text x="51" y="187" text-anchor="middle" class="leaf-token">aa</text> <text x="51" y="205" text-anchor="middle">0.1400</text> <path d="M111 97 V118 H111 V142" fill="none" stroke="#718092"/> <text x="111" y="158" text-anchor="middle" class="branch-prob">0.35</text> <text x="111" y="187" text-anchor="middle" class="leaf-token">ab</text> <text x="111" y="205" text-anchor="middle">0.1400</text> <path d="M111 97 V118 H171 V142" fill="none" stroke="#718092"/> <text x="171" y="158" text-anchor="middle" class="branch-prob">0.30</text> <text x="171" y="187" text-anchor="middle" class="leaf-token">ac</text> <text x="171" y="205" text-anchor="middle">0.1200</text> <text x="111" y="244" text-anchor="middle" class="tree-note">Greedy picks aa</text> <path d="M315 35 V49 H315 V67" fill="none" stroke="#718092"/> <rect x="249" y="67" width="132" height="30" rx="4" fill="#e7ecf0"/> <text x="315" y="87" text-anchor="middle">b · 0.35</text> <path d="M315 97 V118 H255 V142" fill="none" stroke="#718092"/> <text x="255" y="158" text-anchor="middle" class="branch-prob">0.50</text> <text x="255" y="187" text-anchor="middle" class="leaf-token">ba</text> <text x="255" y="205" text-anchor="middle">0.1750</text> <path d="M315 97 V118 H315 V142" fill="none" stroke="#718092"/> <text x="315" y="158" text-anchor="middle" class="branch-prob">0.25</text> <text x="315" y="187" text-anchor="middle" class="leaf-token">bb</text> <text x="315" y="205" text-anchor="middle">0.0875</text> <path d="M315 97 V118 H375 V142" fill="none" stroke="#718092"/> <text x="375" y="158" text-anchor="middle" class="branch-prob">0.25</text> <text x="375" y="187" text-anchor="middle" class="leaf-token">bc</text> <text x="375" y="205" text-anchor="middle">0.0875</text> <text x="315" y="244" text-anchor="middle" class="tree-note">Width 2 picks ba</text> <path d="M315 35 V49 H519 V67" fill="none" stroke="#718092" stroke-dasharray="5 4"/> <rect x="453" y="67" width="132" height="30" rx="4" fill="#e7ecf0"/> <text x="519" y="87" text-anchor="middle">c · 0.25</text> <path d="M519 97 V118 H459 V142" fill="none" stroke="#718092"/> <text x="459" y="158" text-anchor="middle" class="branch-prob">0.90</text> <rect x="430" y="168" width="58" height="49" rx="4" fill="#efdcc0"/> <text x="459" y="187" text-anchor="middle" class="leaf-token">ca</text> <text x="459" y="205" text-anchor="middle">0.2250</text> <path d="M519 97 V118 H519 V142" fill="none" stroke="#718092"/> <text x="519" y="158" text-anchor="middle" class="branch-prob">0.05</text> <text x="519" y="187" text-anchor="middle" class="leaf-token">cb</text> <text x="519" y="205" text-anchor="middle">0.0125</text> <path d="M519 97 V118 H579 V142" fill="none" stroke="#718092"/> <text x="579" y="158" text-anchor="middle" class="branch-prob">0.05</text> <text x="579" y="187" text-anchor="middle" class="leaf-token">cc</text> <text x="579" y="205" text-anchor="middle">0.0125</text> <text x="519" y="244" text-anchor="middle" class="tree-note">Width 2 drops c at step 1</text>
+</svg>
+<figcaption>
+Each leaf gives the joint probability. The dashed branch marks where width 2 prunes the path to the winner.
+</figcaption>
+</figure>
+<p>After greedy chooses <code>a</code>, the next row ties <code>a</code> and <code>b</code>. The lower ID breaks the tie in favor of <code>aa</code>. Width 2 also keeps the <code>b</code> prefix, so it can find <code>ba</code>. The prefix it drops is the one whose strong second step would pay off: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>c</mi><mi>a</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mn>0.25</mn><mo>×</mo><mn>0.90</mn><mo>=</mo><mn>0.2250</mn></mrow><annotation encoding="application/x-tex">P(ca)=0.25\times0.90=0.2250</annotation></semantics></math>. Exhaustive search checks all nine leaves, and width 3 finds the same winner because all three first tokens survive.</p>
+<p><a href="../results/section4/counterexample.csv">Exact enumeration</a> · <a href="chapter-03.html#worked-example">Back to Chapter 3’s softmax example</a></p>
+
+<footer class="footer"><span>Text generation and decoding</span><span class="page-num">05 / 05</span></footer>
+</section>
+</main></body></html>

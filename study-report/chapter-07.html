@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 7 · Ensembles, calibration, and distribution shift</title>
+<style>
+@page {size:A4;margin:0}
+:root {--ink:#192634;--navy:#152c48;--blue:#243b65;--muted:#5f6c78;--accent:#b4854f;--hair:#dbe1e4;--paper:#fbfaf7;--soft:#f3f5f6}
+* {box-sizing:border-box}
+body {margin:0;background:#eceff0;color:var(--ink);font:14px/1.65 "DejaVu Sans",Arial,sans-serif}
+.page {position:relative;background:var(--paper);width:min(100%,210mm);min-height:297mm;margin:16px auto;padding:16mm 21mm 13mm;box-shadow:0 8px 32px #2933481a;display:flex;flex-direction:column}
+.page::before {content:"";position:absolute;inset:0 0 auto;height:4mm;background:linear-gradient(90deg,#243a62 72%,#bb8f54 72%)}
+.head-bar,.footer {display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:10px;color:var(--muted)}
+.head-bar {border-bottom:1px solid var(--hair);padding-bottom:10px;margin-bottom:21px;font-weight:600}
+.heading-label,.page-num {font:700 11px Consolas,"DejaVu Sans Mono",monospace}
+.heading-label {color:#986f43;letter-spacing:.08em;text-transform:uppercase}
+h1,h2 {color:var(--navy);line-height:1.2}
+h1,.page-title {font-size:32px;margin:4px 0 11px;letter-spacing:-.03em}
+h2 {font-size:16px;margin:16px 0 5px}
+p {margin:0 0 8px}
+h1+p {color:#455567}
+a {color:var(--blue);text-underline-offset:2px}
+code {font: .84em Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.boundary {display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin:10px 0 8px;padding:8px;background:#fff;border:1px solid var(--hair);border-radius:5px}
+.passage {min-width:0;background:var(--soft);border-radius:4px;overflow:hidden}
+.passage strong {display:block;background:#23354c;color:#eaf1fa;padding:4px 8px;font:700 11px Consolas,monospace}
+.passage code {display:block;padding:6px 8px}
+mark {background:#efdcc0;color:var(--ink);padding:1px 2px}
+figcaption {grid-column:1/-1;color:var(--muted);font-size:10px;text-align:center}
+table {border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+th,td {padding:5px 8px;border:1px solid #dce1e5}
+th {background:#e7ecf0;color:#243c57}
+.subtle-note {background:#eff2f3;border-left:3px solid #af8654;color:#374655;padding:8px 11px;font-size:12px;margin-bottom:10px}
+.subtle-note p {margin:0}
+.subtle-note+p {font-size:11px}
+.footer {margin-top:auto;border-top:1px solid var(--hair);padding-top:8px}
+.page-num {color:#273e5b}
+@media screen and (max-width:720px) {.page{margin:0;min-height:100vh;padding:32px 24px 20px}}
+@media screen and (max-width:490px) {.boundary{grid-template-columns:1fr}.head-bar{align-items:flex-start}th,td{padding:4px}}
+@media print {body{background:white;print-color-adjust:exact}.page{margin:0;box-shadow:none;padding-top:12mm;padding-bottom:8mm;min-height:0;display:block}.footer{margin-top:8px}.head-bar{margin-bottom:14px}h2{break-after:avoid;margin-top:12px}figure,table,.subtle-note{break-inside:avoid}}
+
+
+
+math[display=block]{margin:7px auto;max-width:100%}
+.history-diagram{margin:14px 0;break-inside:avoid;overflow-x:auto}
+.history-diagram svg{display:block;width:100%;min-width:530px;height:auto;background:#fff;border:1px solid var(--hair);border-radius:5px;font:13px "DejaVu Sans",sans-serif}
+.history-diagram text{fill:var(--ink)}
+.history-diagram .diagram-label{font-size:11.5px;font-weight:700;fill:#455567}
+.history-diagram figcaption{margin-top:6px}
+.worked-example h2{font-size:25px;margin:4px 0 11px}
+.worked-example h3{font-size:15px;color:var(--navy)}
+.source-map table{font-size:11px;line-height:1.35}
+@media print{
+  body{font-size:12.5px;line-height:1.52}
+  .page{min-height:294mm;display:flex;padding-top:11mm;padding-bottom:8mm;break-after:page}
+  .page:last-child{break-after:auto}
+  .footer{margin-top:auto}
+  .source-map h2{margin-top:9px}
+  .source-map th,.source-map td{padding:3px 6px}
+}
+
+figure {margin:12px 0}
+figure img {display:block;width:100%;max-height:85mm;object-fit:contain}
+h3 {color:var(--navy)}
+@media print {a {text-decoration:none}}
+
+.concept-flow{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 13px;padding:0}
+.concept-flow li{flex:1 1 145px;padding:7px 10px;background:var(--soft);border-left:3px solid var(--accent);font-size:12px}
+.concept-flow strong,.concept-flow span{display:block}
+.concept-flow strong{color:var(--navy);margin-bottom:2px}
+@media print{.concept-flow{break-inside:avoid}}
+</style></head><body><main>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 7</div>
+<h1 id="ensembles-calibration-and-distribution-shift">Ensembles,
+calibration, and distribution shift</h1>
+<p>A word trigram can recognize a familiar phrase and run into an unseen
+history on the very next word. A unigram gives up the phrase
+information, but it can score either position using the same
+vocabulary-wide distribution. An ensemble can use both. The questions
+are how much weight to give each order, when to combine them, and
+whether the resulting confidence is reliable enough to act on.</p>
+<p>The components are Bayesian unigram, bigram, and trigram models
+fitted on Tiny Shakespeare training data. Each tokenizer gets its own
+weights, fitted on 722 Shakespeare validation passages. The weights and
+training vocabularies are then frozen for 2,509 passages of Austen’s
+<em>Pride and Prejudice</em>. Both evaluations predict from the observed
+history and include <code>&lt;EOS&gt;</code> as a target. The
+Shakespeare test split is reserved for Chapter 8.</p>
+<h2 id="fit-a-weighted-next-token-distribution">1. Fit a weighted
+next-token distribution</h2>
+<p>Let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub><mo>=</mo><msub><mi>P</mi><mi>m</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p_{tm}=P_m(x_t\mid h_t)</annotation></semantics></math>
+be order
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>’s
+probability for the observed target at position
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>.
+The ensemble probability is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mo>∑</mo><mi>m</mi></msub><msub><mi>w</mi><mi>m</mi></msub><msub><mi>p</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub></mrow><annotation encoding="application/x-tex">\sum_m w_m p_{tm}</annotation></semantics></math>,
+with nonnegative weights that sum to one. We minimize mean validation
+NLL over these weights. This is a convex objective because a negative
+logarithm is applied to a linear combination of the weights.</p>
+<p>Starting with equal weights, expectation–maximization assigns each
+order a share of the probability of the observed token, then averages
+those shares over the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>T</mi><annotation encoding="application/x-tex">T</annotation></semantics></math>
+targets:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>r</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub><mo>=</mo><mfrac><mrow><msub><mi>w</mi><mi>m</mi></msub><msub><mi>p</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub></mrow><mrow><munder><mo>∑</mo><mi>j</mi></munder><msub><mi>w</mi><mi>j</mi></msub><msub><mi>p</mi><mrow><mi>t</mi><mi>j</mi></mrow></msub></mrow></mfrac><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mi>w</mi><mi>m</mi><mrow><mi mathvariant="normal">n</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">w</mi></mrow></msubsup><mo>=</mo><mfrac><mn>1</mn><mi>T</mi></mfrac><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><msub><mi>r</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub><mi>.</mi></mrow><annotation encoding="application/x-tex">
+r_{tm}=\frac{w_m p_{tm}}{\sum_j w_jp_{tj}},
+\qquad w_m^{\mathrm{new}}=\frac1T\sum_{t=1}^{T}r_{tm}.
+</annotation></semantics></math></p>
+<p>An order gains weight when it assigns probability where the mixture
+needs it. That can happen on a subset of histories even when the order
+has high loss on its own.</p>
+<table>
+<colgroup>
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 23%" />
+<col style="width: 23%" />
+<col style="width: 17%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Tokenizer</th>
+<th>Fitted weights (uni, bi, tri)</th>
+<th style="text-align: right;">Equal mixture</th>
+<th style="text-align: right;">Fitted mixture</th>
+<th>Best single order</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Character</td>
+<td>(0.000, 0.038, 0.962)</td>
+<td style="text-align: right;">2.3291</td>
+<td style="text-align: right;">2.0194</td>
+<td>Trigram, 2.0272</td>
+</tr>
+<tr class="even">
+<td>Word</td>
+<td>(0.140, 0.453, 0.407)</td>
+<td style="text-align: right;">3.6814</td>
+<td style="text-align: right;">3.6327</td>
+<td>Bigram, 4.1688</td>
+</tr>
+</tbody>
+</table>
+<p>Loss is in nats per target. The character trigram has unseen contexts
+at only 0.14% of validation positions, so there is relatively little
+room for a lower order to rescue its predictions. For words the unseen
+rate is 9.39%. The fitted mixture retains substantial trigram weight
+while improving on the bigram by 0.5361 nats per target. These
+validation scores describe the fit. The Austen scores below show how the
+frozen weights transfer.</p>
+<footer class="footer"><span>Ensembles, calibration, and distribution shift</span><span class="page-num">07 / 01</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="where-does-the-uncertainty-come-from">Where does the uncertainty
+come from?</h1>
+<h2 id="split-token-indicator-variance-by-model-order">2. Split
+token-indicator variance by model order</h2>
+<p>Fix a history and let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>
+indicate whether the next token is a particular token
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>v</mi><annotation encoding="application/x-tex">v</annotation></semantics></math>.
+Draw the order
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
+with probabilities
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>w</mi><mi>m</mi></msub><annotation encoding="application/x-tex">w_m</annotation></semantics></math>.
+Within order
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>
+is Bernoulli with probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mi>m</mi></msub><mo>=</mo><msub><mi>P</mi><mi>m</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>v</mi><mo>∣</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p_m=P_m(v\mid h)</annotation></semantics></math>.
+Total expectation gives
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mrow><mo stretchy="true" form="prefix">[</mo><mi>X</mi><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><mover><mi>p</mi><mo accent="true">‾</mo></mover><mo>=</mo><msub><mo>∑</mo><mi>m</mi></msub><msub><mi>w</mi><mi>m</mi></msub><msub><mi>p</mi><mi>m</mi></msub></mrow><annotation encoding="application/x-tex">E[X]=\bar p=\sum_m w_m p_m</annotation></semantics></math>.
+Total variance then gives</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>p</mi><mo accent="true">‾</mo></mover><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><mover><mi>p</mi><mo accent="true">‾</mo></mover><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><munder><munder><mrow><munder><mo>∑</mo><mi>m</mi></munder><msub><mi>w</mi><mi>m</mi></msub><msub><mi>p</mi><mi>m</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><msub><mi>p</mi><mi>m</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mo accent="true">⏟</mo></munder><mtext mathvariant="normal">within orders</mtext></munder><mo>+</mo><munder><munder><mrow><munder><mo>∑</mo><mi>m</mi></munder><msub><mi>w</mi><mi>m</mi></msub><msup><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>p</mi><mi>m</mi></msub><mo>−</mo><mover><mi>p</mi><mo accent="true">‾</mo></mover><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup></mrow><mo accent="true">⏟</mo></munder><mtext mathvariant="normal">between orders</mtext></munder><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\bar p(1-\bar p)=
+\underbrace{\sum_m w_m p_m(1-p_m)}_{\text{within orders}}+
+\underbrace{\sum_m w_m(p_m-\bar p)^2}_{\text{between orders}}.
+</annotation></semantics></math></p>
+<p>The first term measures uncertainty within each order’s prediction.
+The second measures how far those predictions are from the mixture. If
+all orders assign the same probability, the second term vanishes even
+when the first is large.</p>
+<figure>
+<img src="../results/section7/total_variance.png"
+alt="Within-order and between-order variance for the character e and the word the, shown for selected histories." />
+<figcaption aria-hidden="true">Within-order and between-order variance
+for the character e and the word the, shown for selected
+histories.</figcaption>
+</figure>
+<p>After <code>xz</code>, the character trigram falls back to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mn>67</mn></mrow><annotation encoding="application/x-tex">1/67</annotation></semantics></math>
+for <code>e</code>, while the bigram gives it probability 0.748 after
+<code>z</code>. That makes disagreement 48.0% of total variance despite
+the bigram’s small weight. After <code>th</code>, the share is 0.2%.
+Across each full corpus, disagreement accounts for about 0.5% of the
+variance for <code>e</code>. For <code>the</code>, the shares are about
+1.9% on validation and 1.7% on Austen. These are ratios of averaged
+variances. Averaging the share at each position would give quiet and
+highly uncertain positions equal influence.</p>
+<h2 id="choose-an-order-per-passage-or-mix-at-each-token">3. Choose an
+order per passage or mix at each token</h2>
+<p>The same weights define two different distributions over a passage. A
+sequence mixture draws an order once and uses it throughout. A step
+mixture draws an order afresh at each position.</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>P</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">q</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>x</mi><mrow><mn>1</mn><mo>:</mo><mi>L</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><munder><mo>∑</mo><mi>m</mi></munder><msub><mi>w</mi><mi>m</mi></msub><munderover><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>L</mi></munderover><msub><mi>p</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>P</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">p</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>x</mi><mrow><mn>1</mn><mo>:</mo><mi>L</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><munderover><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>L</mi></munderover><munder><mo>∑</mo><mi>m</mi></munder><msub><mi>w</mi><mi>m</mi></msub><msub><mi>p</mi><mrow><mi>t</mi><mi>m</mi></mrow></msub><mi>.</mi></mrow><annotation encoding="application/x-tex">
+P_{\mathrm{seq}}(x_{1:L})=\sum_m w_m\prod_{t=1}^{L}p_{tm},
+\qquad
+P_{\mathrm{step}}(x_{1:L})=\prod_{t=1}^{L}\sum_m w_m p_{tm}.
+</annotation></semantics></math></p>
+<ol class="concept-flow" aria-label="Where the order can change">
+<li>
+<strong>One order per passage</strong><span>Draw the order once → use it
+for tokens 1 through L.</span>
+</li>
+<li>
+<strong>One order per token</strong><span>Draw at token 1 → draw again
+at token 2 → repeat.</span>
+</li>
+</ol>
+<p>For one token the expressions agree. Over a passage, the sequence
+mixture rewards an order that does well throughout, charging its weight
+once. The step mixture can use different orders at different positions.
+The implementation scores the sequence mixture with log-sum-exp and uses
+the component scores to recover each order’s posterior weight after the
+passage.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Tokenizer and corpus</th>
+<th style="text-align: right;">Sequence NLL</th>
+<th style="text-align: right;">Step NLL</th>
+<th style="text-align: right;">Passages with lower step loss</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Character · Shakespeare validation</td>
+<td style="text-align: right;">2.0267</td>
+<td style="text-align: right;">2.0194</td>
+<td style="text-align: right;">51.4%</td>
+</tr>
+<tr class="even">
+<td>Character · Austen</td>
+<td style="text-align: right;">2.2535</td>
+<td style="text-align: right;">2.2481</td>
+<td style="text-align: right;">77.8%</td>
+</tr>
+<tr class="odd">
+<td>Word · Shakespeare validation</td>
+<td style="text-align: right;">4.0978</td>
+<td style="text-align: right;">3.6327</td>
+<td style="text-align: right;">93.5%</td>
+</tr>
+<tr class="even">
+<td>Word · Austen</td>
+<td style="text-align: right;">4.8055</td>
+<td style="text-align: right;">4.3422</td>
+<td style="text-align: right;">99.0%</td>
+</tr>
+</tbody>
+</table>
+<p>The word step mixture gains about 0.46 nats per target on both
+corpora. On Austen the sequence posterior puts an average of 83.6% of
+its mass on the word unigram. Mixing per token still lets higher orders
+help on familiar histories within those passages. The loss columns
+weight by target count, whereas the last column gives each passage one
+vote. That distinction matters on character validation, where the step
+mixture’s corpus loss is lower even though it wins only a little over
+half the passages.</p>
+<footer class="footer"><span>Ensembles, calibration, and distribution shift</span><span class="page-num">07 / 02</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="when-is-a-prediction-worth-accepting">When is a prediction worth
+accepting?</h1>
+<h2 id="check-confidence-against-observed-accuracy">4. Check confidence
+against observed accuracy</h2>
+<p>For each prediction, take the highest predicted token probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>t</mi></msub><annotation encoding="application/x-tex">c_t</annotation></semantics></math>.
+Group the predictions into ten equal-width confidence bins. Within each
+bin
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>B</mi><mi>b</mi></msub><annotation encoding="application/x-tex">B_b</annotation></semantics></math>,
+compare mean confidence with the fraction of correct greedy choices,
+breaking ties uniformly with a fixed seed. Expected calibration error
+weighs the size of each gap by the fraction of targets in its bin:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">E</mi><mi mathvariant="normal">C</mi><mi mathvariant="normal">E</mi></mrow><mo>=</mo><munder><mo>∑</mo><mi>b</mi></munder><mfrac><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>B</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow><mi>T</mi></mfrac><mrow><mo stretchy="true" form="prefix">|</mo><mrow><mi mathvariant="normal">a</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">c</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>B</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>−</mo><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">f</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>B</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">|</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\mathrm{ECE}=\sum_b\frac{|B_b|}{T}\left|\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\right|.
+</annotation></semantics></math></p>
+<table>
+<thead>
+<tr class="header">
+<th>Tokenizer and corpus</th>
+<th style="text-align: right;">Trigram ECE</th>
+<th style="text-align: right;">Ensemble ECE</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Character · Shakespeare validation</td>
+<td style="text-align: right;">0.0215</td>
+<td style="text-align: right;">0.0173</td>
+</tr>
+<tr class="even">
+<td>Character · Austen</td>
+<td style="text-align: right;">0.0235</td>
+<td style="text-align: right;">0.0256</td>
+</tr>
+<tr class="odd">
+<td>Word · Shakespeare validation</td>
+<td style="text-align: right;">0.0646</td>
+<td style="text-align: right;">0.1100</td>
+</tr>
+<tr class="even">
+<td>Word · Austen</td>
+<td style="text-align: right;">0.0658</td>
+<td style="text-align: right;">0.1179</td>
+</tr>
+</tbody>
+</table>
+<p>The word mixture improves validation Top-1 accuracy from 0.4141 to
+0.4453 while increasing ECE. A flatter component can lower the winning
+token’s probability while leaving its rank intact. On Austen, the word
+ensemble’s 0.4–0.5 bin has mean confidence 0.452 and accuracy 0.766. ECE
+pools the absolute gaps. Use the reliability curve to see which bins are
+underconfident and which are overconfident.</p>
+<h2 id="trade-prediction-errors-against-rejection-cost">5. Trade
+prediction errors against rejection cost</h2>
+<p>Let a correct prediction cost zero, a mistake cost
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>C</mi><mrow><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">r</mi></mrow></msub><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">C_{\mathrm{err}}=1</annotation></semantics></math>,
+and rejection cost
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>C</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">j</mi></mrow></msub><mo>=</mo><mn>0.35</mn></mrow><annotation encoding="application/x-tex">C_{\mathrm{rej}}=0.35</annotation></semantics></math>.
+If confidence estimates the chance of being right, accepting has
+expected cost
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><msub><mi>c</mi><mi>t</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><msub><mi>C</mi><mrow><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">r</mi></mrow></msub></mrow><annotation encoding="application/x-tex">(1-c_t)C_{\mathrm{err}}</annotation></semantics></math>.
+Accept when that cost is at most the cost of rejection:</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>c</mi><mi>t</mi></msub><mo>≥</mo><mn>1</mn><mo>−</mo><mfrac><msub><mi>C</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">j</mi></mrow></msub><msub><mi>C</mi><mrow><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">r</mi></mrow></msub></mfrac><mo>=</mo><mn>0.65</mn><mi>.</mi></mrow><annotation encoding="application/x-tex">
+c_t\ge 1-\frac{C_{\mathrm{rej}}}{C_{\mathrm{err}}}=0.65.
+</annotation></semantics></math></p>
+<figure>
+<img src="../results/section7/calibration_accept_reject.png"
+alt="Reliability and rejection cost on both corpora. Stars mark the 0.65 rule, and circles mark the lowest observed grid costs." />
+<figcaption aria-hidden="true">Reliability and rejection cost on both
+corpora. Stars mark the 0.65 rule, and circles mark the lowest observed
+grid costs.</figcaption>
+</figure>
+<p>Always rejecting costs 0.35 per prediction. On Austen, the character
+ensemble costs 0.3445 at the 0.65 threshold, close to its grid minimum
+of 0.3440. The word ensemble accepts 22.4% of predictions, gets 88.9% of
+accepted predictions right, and costs 0.2966. Its grid minimum is 0.2809
+at threshold 0.36, consistent with underconfidence. That minimum uses
+Austen outcomes and is a diagnostic comparison. A deployment threshold
+would need to be evaluated on data separate from the data used to choose
+it.</p>
+<footer class="footer"><span>Ensembles, calibration, and distribution shift</span><span class="page-num">07 / 03</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="what-changes-on-austen">What changes on Austen?</h1>
+<h2 id="evaluate-the-frozen-models-under-distribution-shift">6. Evaluate
+the frozen models under distribution shift</h2>
+<p>Evaluate both corpora with the same vocabularies, component models,
+and mixture weights. Longer contexts were expected to suffer more from
+unseen histories. Under the Shakespeare vocabulary, 0.91% of Austen
+character tokens and 7.74% of word tokens are <code>&lt;UNK&gt;</code>
+before adding <code>&lt;EOS&gt;</code>. The resulting encodings are
+lossy, so full-corpus bits per byte cannot be used for this
+comparison.</p>
+<table>
+<colgroup>
+<col style="width: 21%" />
+<col style="width: 28%" />
+<col style="width: 28%" />
+<col style="width: 21%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Word model</th>
+<th style="text-align: right;">Shakespeare validation NLL</th>
+<th style="text-align: right;">Austen NLL</th>
+<th>Unseen contexts, Shakespeare → Austen</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Unigram</td>
+<td style="text-align: right;">4.609</td>
+<td style="text-align: right;">4.801</td>
+<td>0.00% → 0.00%</td>
+</tr>
+<tr class="even">
+<td>Bigram</td>
+<td style="text-align: right;">4.169</td>
+<td style="text-align: right;">5.326</td>
+<td>3.46% → 7.67%</td>
+</tr>
+<tr class="odd">
+<td>Trigram</td>
+<td style="text-align: right;">4.588</td>
+<td style="text-align: right;">5.693</td>
+<td>9.39% → 18.49%</td>
+</tr>
+<tr class="even">
+<td>Step ensemble</td>
+<td style="text-align: right;">3.633</td>
+<td style="text-align: right;">4.342</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="../results/section7/domain_shift.png"
+alt="The word mixture retains its loss advantage on Austen. The calibration panel shows how confidence changes under the same transfer." />
+<figcaption aria-hidden="true">The word mixture retains its loss
+advantage on Austen. The calibration panel shows how confidence changes
+under the same transfer.</figcaption>
+</figure>
+<p>The word trigram’s perplexity rose from 98.27 to 296.82. The mixture
+also degraded, from 37.81 to 76.88, while retaining lower loss than any
+standalone word order on Austen. On characters, the mixture’s loss rose
+from 2.019 to 2.248 nats per target. The unseen-context rates help
+explain why the word context models struggled, while the smaller unigram
+change shows that marginal token frequencies shifted too. This
+experiment compares two specific corpora. It cannot isolate writing
+style from vocabulary and other corpus differences. Calibration under
+shift matters separately because a mixture can still give the lowest
+loss while its confidence becomes less useful for deciding which
+predictions to accept.</p>
+<footer class="footer"><span>Ensembles, calibration, and distribution shift</span><span class="page-num">07 / 04</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="methods-and-source-files">Methods and source files</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function or class</th>
+<th>Role in this chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/count_models.py"><code>NGramModel</code></a></td>
+<td>Fits the Bayesian components and supplies conditional
+probabilities.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/ensemble.py"><code>WeightedNGramEnsemble</code>,
+<code>collect_component_probs</code>,
+<code>fit_weights_em</code></a></td>
+<td>Combines component distributions and fits the mixture weights using
+observed validation targets.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/ensemble.py"><code>indicator_variance_decomposition</code>,
+<code>corpus_indicator_variance</code></a></td>
+<td>Separates within-order uncertainty from disagreement at a history
+and summarizes the terms across a corpus.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/ensemble.py"><code>sequence_mixture_log_prob</code>,
+<code>step_mixture_sequence_log_prob</code>,
+<code>compare_step_vs_sequence</code></a></td>
+<td>Scores both passage mixtures and compares their losses and inferred
+order weights.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/ensemble.py"><code>collect_top1_predictions</code>,
+<code>calibration_metrics</code></a></td>
+<td>Records confidence and correctness, then calculates reliability bins
+and ECE.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/ensemble.py"><code>bayes_accept_threshold</code>,
+<code>accept_reject_metrics</code></a></td>
+<td>Computes the cost-based threshold and measures coverage, accepted
+accuracy, and cost.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/evaluation.py"><code>evaluate_passages</code></a></td>
+<td>Computes corpus and passage metrics under the same scoring
+conventions.</td>
+</tr>
+</tbody>
+</table>
+<p>Run <a
+href="../experiments/sec07_ensemble.py"><code>sec07_ensemble.py</code></a>
+from the model repository with
+<code>PYTHONPATH=src .venv/bin/python experiments/sec07_ensemble.py</code>.
+The <a href="../results/section7/">saved outputs</a> include the full
+domain-shift metrics and threshold comparisons.</p>
+<h2 id="worked-example-two-orders-two-positions">Worked example · Two
+orders, two positions</h2>
+<p>Suppose two component orders have equal weights. The first favors the
+observed token at position 1 and the second favors the observed token at
+position 2, given the observed history there.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Order</th>
+<th style="text-align: right;">Target probability at position 1</th>
+<th style="text-align: right;">Target probability at position 2</th>
+<th style="text-align: right;">Passage probability</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A</td>
+<td style="text-align: right;">0.9</td>
+<td style="text-align: right;">0.1</td>
+<td style="text-align: right;">0.09</td>
+</tr>
+<tr class="even">
+<td>B</td>
+<td style="text-align: right;">0.1</td>
+<td style="text-align: right;">0.9</td>
+<td style="text-align: right;">0.09</td>
+</tr>
+</tbody>
+</table>
+<p>Mixing the passage probabilities gives
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>P</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">q</mi></mrow></msub><mo>=</mo><mn>0.5</mn><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.09</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mn>0.5</mn><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.09</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mn>0.09</mn></mrow><annotation encoding="application/x-tex">P_{\mathrm{seq}}=0.5(0.09)+0.5(0.09)=0.09</annotation></semantics></math>.
+Mixing at each position gives
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>P</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">p</mi></mrow></msub><mo>=</mo><mn>0.5</mn><mo>×</mo><mn>0.5</mn><mo>=</mo><mn>0.25</mn></mrow><annotation encoding="application/x-tex">P_{\mathrm{step}}=0.5\times0.5=0.25</annotation></semantics></math>.
+Each step can draw from the order that predicts that position well.</p>
+<p>At the first position, the mixture has
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>p</mi><mo accent="true">‾</mo></mover><mo>=</mo><mn>0.5</mn></mrow><annotation encoding="application/x-tex">\bar p=0.5</annotation></semantics></math>
+and total indicator variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0.25</mn><annotation encoding="application/x-tex">0.25</annotation></semantics></math>.
+Each component contributes the same within-order variance,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.9</mn><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mn>0.09</mn></mrow><annotation encoding="application/x-tex">0.9(0.1)=0.09</annotation></semantics></math>.
+The between-order term is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.5</mn><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.9</mn><mo>−</mo><mn>0.5</mn><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mo>+</mo><mn>0.5</mn><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.1</mn><mo>−</mo><mn>0.5</mn><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mo>=</mo><mn>0.16</mn></mrow><annotation encoding="application/x-tex">0.5(0.9-0.5)^2+0.5(0.1-0.5)^2=0.16</annotation></semantics></math>.
+The two terms add to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0.25</mn><annotation encoding="application/x-tex">0.25</annotation></semantics></math>.
+The mixture’s uncertainty at this position is largely due to
+disagreement over which token is likely.</p>
+<footer class="footer"><span>Ensembles, calibration, and distribution shift</span><span class="page-num">07 / 05</span></footer>
+</section>
+</main></body></html>

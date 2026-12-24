@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 0 · Preparing the data</title>
+<style>
+@page {size:A4;margin:0}
+:root {--ink:#192634;--navy:#152c48;--blue:#243b65;--muted:#5f6c78;--accent:#b4854f;--hair:#dbe1e4;--paper:#fbfaf7;--soft:#f3f5f6}
+* {box-sizing:border-box}
+body {margin:0;background:#eceff0;color:var(--ink);font:14px/1.65 "DejaVu Sans",Arial,sans-serif}
+.page {position:relative;background:var(--paper);width:min(100%,210mm);min-height:297mm;margin:16px auto;padding:16mm 21mm 13mm;box-shadow:0 8px 32px #2933481a;display:flex;flex-direction:column}
+.page::before {content:"";position:absolute;inset:0 0 auto;height:4mm;background:linear-gradient(90deg,#243a62 72%,#bb8f54 72%)}
+.head-bar,.footer {display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:10px;color:var(--muted)}
+.head-bar {border-bottom:1px solid var(--hair);padding-bottom:10px;margin-bottom:21px;font-weight:600}
+.heading-label,.page-num {font:700 11px Consolas,"DejaVu Sans Mono",monospace}
+.heading-label {color:#986f43;letter-spacing:.08em;text-transform:uppercase}
+h1,h2 {color:var(--navy);line-height:1.2}
+h1 {font-size:32px;margin:4px 0 11px;letter-spacing:-.03em}
+h2 {font-size:16px;margin:16px 0 5px}
+p {margin:0 0 8px}
+h1+p {color:#455567}
+a {color:var(--blue);text-underline-offset:2px}
+code {font: .84em Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.boundary {display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin:10px 0 8px;padding:8px;background:#fff;border:1px solid var(--hair);border-radius:5px}
+.passage {min-width:0;background:var(--soft);border-radius:4px;overflow:hidden}
+.passage strong {display:block;background:#23354c;color:#eaf1fa;padding:4px 8px;font:700 11px Consolas,monospace}
+.passage code {display:block;padding:6px 8px}
+mark {background:#efdcc0;color:var(--ink);padding:1px 2px}
+figcaption {grid-column:1/-1;color:var(--muted);font-size:10px;text-align:center}
+table {border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+th,td {padding:5px 8px;border:1px solid #dce1e5}
+th {background:#e7ecf0;color:#243c57}
+.subtle-note {background:#eff2f3;border-left:3px solid #af8654;color:#374655;padding:8px 11px;font-size:12px;margin-bottom:10px}
+.subtle-note p {margin:0}
+.subtle-note+p {font-size:11px}
+.footer {margin-top:auto;border-top:1px solid var(--hair);padding-top:8px}
+.page-num {color:#273e5b}
+@media screen and (max-width:720px) {.page{margin:0;min-height:100vh;padding:32px 24px 20px}}
+@media screen and (max-width:490px) {.boundary{grid-template-columns:1fr}.head-bar{align-items:flex-start}th,td{padding:4px}}
+@media print {body{background:white;print-color-adjust:exact}.page{margin:0;box-shadow:none;padding-top:12mm;padding-bottom:8mm;min-height:0;display:block}.footer{margin-top:8px}.head-bar{margin-bottom:14px}h2{break-after:avoid;margin-top:12px}figure,table,.subtle-note{break-inside:avoid}}
+
+.source-map table {font-size:11px;line-height:1.4}
+.source-map code {font-size:.95em}
+.source-map td:first-child {width:25%}
+.source-map td:last-child {width:24%;overflow-wrap:anywhere}
+@media print {.source-map th,.source-map td{padding:3px 6px}.source-map table{margin-bottom:6px}}
+@media print {body{font-size:12px;line-height:1.45}.page{padding:9mm 17mm 7mm}.head-bar{margin-bottom:8px}h1{font-size:27px;margin-bottom:7px}h2{margin-top:8px}p{margin-bottom:6px}.boundary{margin-block:6px}.source-map col:nth-child(2){width:55% !important}.source-map col:nth-child(3){width:16% !important}}
+
+.worked-example h2 {font-size:25px;margin:5px 0 12px}
+.worked-example h3 {font-size:15px;color:var(--navy);margin:13px 0 5px}
+.worked-example ul {padding-left:21px;margin:7px 0 10px}
+.worked-example li {margin-bottom:5px}
+.worked-example .passage code {overflow-wrap:anywhere}
+@media print {.page:not(:last-child){break-after:page}.worked-example{display:block;min-height:0;font-size:12px;line-height:1.5}.worked-example h2{font-size:22px}.worked-example th,.worked-example td{padding:4px 7px}}
+
+</style>
+</head>
+<body><main>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 0</div>
+<h1 id="preparing-the-data">Preparing the data</h1>
+<p>Tiny Shakespeare opens with a speech that ends “hear me speak.” A
+blank line follows before the next speaker. That blank line ends the
+first passage. When we build training pairs, “All:” starts with a fresh
+context.</p>
+<h2 id="which-text-goes-where">Which text goes where?</h2>
+<p><strong>Tiny Shakespeare</strong> supplies training, validation, and
+test data. We use the UTF-8 file from <code>karpathy/char-rnn</code> at
+commit <code>370cbcd448eb7daf32f21a6be560b70e0b33c4e3</code>.
+<strong>Pride and Prejudice</strong> (Project Gutenberg ebook 1342)
+supplies prose for Chapter 7’s distribution-shift experiment. The loader
+takes the text between Gutenberg’s start and end markers and trims
+leading line breaks. <a href="../README.md#datasets">Download commands
+and SHA-256 checksums</a></p>
+<h2 id="make-passages-without-losing-text">Make passages without losing
+text</h2>
+<p>A run of two or more newlines ends a passage. We keep the run with
+the block it closes. Single newlines stay inside the block. Any leading
+blank lines stay with the first passage.</p>
+<figure class="boundary">
+<div class="passage">
+<strong>Passage 1</strong><code>First Citizen:↵<br>Before we proceed any
+further, hear me speak.<mark>↵↵</mark></code>
+</div>
+<div class="passage">
+<strong>Passage 2</strong><code>All:↵<br>Speak,
+speak.<mark>↵↵</mark></code>
+</div>
+<figcaption>
+↵ represents one newline. Gold marks the separators kept with each
+passage.
+</figcaption>
+</figure>
+<p>Joining the passages and encoding them as UTF-8 reproduces the
+Shakespeare file byte for byte. Chapter 5 needs that original byte count
+for bits per byte, and it separately checks whether tokenization
+preserves the text.</p>
+<h2 id="split-first-then-fit">Split first, then fit</h2>
+<p>We keep passages in source order and cut after
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mn>0.8</mn><mi>N</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">\lfloor 0.8N\rfloor</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mn>0.9</mn><mi>N</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">\lfloor 0.9N\rfloor</annotation></semantics></math>,
+with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mo>=</mo><mn>7</mn><mo>,</mo><mn>222</mn></mrow><annotation encoding="application/x-tex">N=7{,}222</annotation></semantics></math>.
+The resulting blocks cover about 80%, 10%, and 10% of the passages.
+Training takes <strong>83.2% of the bytes</strong> because its passages
+are longer on average.</p>
+<table>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Split</th>
+<th style="text-align: right;">Passages</th>
+<th style="text-align: right;">UTF-8 bytes</th>
+<th style="text-align: left;">Role</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Train</td>
+<td style="text-align: right;">5,777</td>
+<td style="text-align: right;">928,183</td>
+<td style="text-align: left;">Build vocabularies and fit models</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Validation</td>
+<td style="text-align: right;">722</td>
+<td style="text-align: right;">104,802</td>
+<td style="text-align: left;">Choose settings</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Test</td>
+<td style="text-align: right;">723</td>
+<td style="text-align: right;">82,409</td>
+<td style="text-align: left;">Score the fixed models in Chapter 8</td>
+</tr>
+</tbody>
+</table>
+<div class="subtle-note">
+<p>A test-only word maps to <code>&lt;UNK&gt;</code>. Giving it an ID
+before training leaks information about which words appear in test. It
+also increases the denominator in a smoothed count model, which changes
+probabilities even if the new ID has zero counts.</p>
+</div>
+<section class="source-map"><h2 id="methods-and-source-files">Methods and source files</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Function or class</th>
+<th style="text-align: left;">What it does here</th>
+<th style="text-align: left;">Source file</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>load_text</code></td>
+<td style="text-align: left;">Read the source file as UTF-8 text.</td>
+<td style="text-align: left;"><a
+href="../src/probabilistic_lm/data.py">data.py</a></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>load_gutenberg_text</code></td>
+<td style="text-align: left;">Extract the text between Gutenberg’s
+markers and trim leading line breaks.</td>
+<td style="text-align: left;"><a
+href="../src/probabilistic_lm/data.py">data.py</a></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>split_passages</code></td>
+<td style="text-align: left;">Cut at blank-line runs and retain the
+separators so the text can be reassembled.</td>
+<td style="text-align: left;"><a
+href="../src/probabilistic_lm/data.py">data.py</a></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>split_train_val_test</code></td>
+<td style="text-align: left;">Slice the passages in source order into
+training, validation, and test blocks.</td>
+<td style="text-align: left;"><a
+href="../src/probabilistic_lm/data.py">data.py</a></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>load_shakespeare</code></td>
+<td style="text-align: left;">Run the Shakespeare setup and return the
+raw splits, tokens, IDs, and training-only vocabularies.</td>
+<td style="text-align: left;"><a
+href="../experiments/common.py">common.py</a></td>
+</tr>
+</tbody>
+</table>
+<p><a href="../../internship-statistics-project.pdf">Assignment
+handout</a> · <a
+href="../../.agents/STUDY_GUIDE.md#setup--data-split">Study guide</a> ·
+<a href="../report.md">Results report</a> · <a
+href="../src/probabilistic_lm/data.py">Data code</a></p>
+</section>
+
+<footer class="footer"><span>Data preparation</span><span class="page-num">01 / 02</span></footer>
+</section>
+<section class="page worked-example">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 0 · Worked example</div>
+<h2 id="worked-example">Worked example · From
+raw text to a split</h2>
+<p>Here <code>\n</code> denotes one newline and each character occupies
+one UTF-8 byte.</p>
+<figure class="boundary">
+<div class="passage">
+<strong>Raw text</strong><code>"a b\n\na a\n\nb a\n\nc"</code>
+</div>
+<div class="passage">
+<strong>Passage strings</strong><code>["a b\n\n", "a a\n\n", "b a\n\n",
+"c"]</code>
+</div>
+<figcaption>
+Cut after each blank-line run. Each run stays in the passage on its
+left.
+</figcaption>
+</figure>
+<p>For this <strong>50/25/25 split</strong>, cut after passages
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mn>0.50</mn><mo>×</mo><mn>4</mn><mo stretchy="false" form="postfix">⌋</mo><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">\lfloor 0.50\times4\rfloor=2</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mn>0.75</mn><mo>×</mo><mn>4</mn><mo stretchy="false" form="postfix">⌋</mo><mo>=</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">\lfloor 0.75\times4\rfloor=3</annotation></semantics></math>.</p>
+<table>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Split</th>
+<th style="text-align: left;">Strings in source order</th>
+<th style="text-align: right;">Passages</th>
+<th style="text-align: right;">Bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Train</td>
+<td style="text-align: left;"><code>"a b\n\n"</code>,
+<code>"a a\n\n"</code></td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Validation</td>
+<td style="text-align: left;"><code>"b a\n\n"</code></td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Test</td>
+<td style="text-align: left;"><code>"c"</code></td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+</tr>
+</tbody>
+</table>
+<p>The separators account for six bytes. Dropping them would change both
+the model’s input and the byte count used in Chapter 5. The final
+<code>c</code> appears only in test, so it will map to
+<code>&lt;UNK&gt;</code> in Chapter 1.</p>
+<p><a href="chapter-01.html#worked-example">Continue with the same
+corpus in Chapter 1</a></p>
+<footer class="footer"><span>Data preparation</span><span class="page-num">02 / 02</span></footer>
+</section>
+</main></body></html>

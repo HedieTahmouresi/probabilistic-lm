@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 8 · Statistical validation on held-out text</title>
+<style>
+@page {size:A4;margin:0}
+:root {--ink:#192634;--navy:#152c48;--blue:#243b65;--muted:#5f6c78;--accent:#b4854f;--hair:#dbe1e4;--paper:#fbfaf7;--soft:#f3f5f6}
+* {box-sizing:border-box}
+body {margin:0;background:#eceff0;color:var(--ink);font:14px/1.65 "DejaVu Sans",Arial,sans-serif}
+.page {position:relative;background:var(--paper);width:min(100%,210mm);min-height:297mm;margin:16px auto;padding:16mm 21mm 13mm;box-shadow:0 8px 32px #2933481a;display:flex;flex-direction:column}
+.page::before {content:"";position:absolute;inset:0 0 auto;height:4mm;background:linear-gradient(90deg,#243a62 72%,#bb8f54 72%)}
+.head-bar,.footer {display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:10px;color:var(--muted)}
+.head-bar {border-bottom:1px solid var(--hair);padding-bottom:10px;margin-bottom:21px;font-weight:600}
+.heading-label,.page-num {font:700 11px Consolas,"DejaVu Sans Mono",monospace}
+.heading-label {color:#986f43;letter-spacing:.08em;text-transform:uppercase}
+h1,h2 {color:var(--navy);line-height:1.2}
+h1,.page-title {font-size:32px;margin:4px 0 11px;letter-spacing:-.03em}
+h2 {font-size:16px;margin:16px 0 5px}
+p {margin:0 0 8px}
+h1+p {color:#455567}
+a {color:var(--blue);text-underline-offset:2px}
+code {font: .84em Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere}
+.boundary {display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin:10px 0 8px;padding:8px;background:#fff;border:1px solid var(--hair);border-radius:5px}
+.passage {min-width:0;background:var(--soft);border-radius:4px;overflow:hidden}
+.passage strong {display:block;background:#23354c;color:#eaf1fa;padding:4px 8px;font:700 11px Consolas,monospace}
+.passage code {display:block;padding:6px 8px}
+mark {background:#efdcc0;color:var(--ink);padding:1px 2px}
+figcaption {grid-column:1/-1;color:var(--muted);font-size:10px;text-align:center}
+table {border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+th,td {padding:5px 8px;border:1px solid #dce1e5}
+th {background:#e7ecf0;color:#243c57}
+.subtle-note {background:#eff2f3;border-left:3px solid #af8654;color:#374655;padding:8px 11px;font-size:12px;margin-bottom:10px}
+.subtle-note p {margin:0}
+.subtle-note+p {font-size:11px}
+.footer {margin-top:auto;border-top:1px solid var(--hair);padding-top:8px}
+.page-num {color:#273e5b}
+@media screen and (max-width:720px) {.page{margin:0;min-height:100vh;padding:32px 24px 20px}}
+@media screen and (max-width:490px) {.boundary{grid-template-columns:1fr}.head-bar{align-items:flex-start}th,td{padding:4px}}
+@media print {body{background:white;print-color-adjust:exact}.page{margin:0;box-shadow:none;padding-top:12mm;padding-bottom:8mm;min-height:0;display:block}.footer{margin-top:8px}.head-bar{margin-bottom:14px}h2{break-after:avoid;margin-top:12px}figure,table,.subtle-note{break-inside:avoid}}
+
+
+
+math[display=block]{margin:7px auto;max-width:100%}
+.history-diagram{margin:14px 0;break-inside:avoid;overflow-x:auto}
+.history-diagram svg{display:block;width:100%;min-width:530px;height:auto;background:#fff;border:1px solid var(--hair);border-radius:5px;font:13px "DejaVu Sans",sans-serif}
+.history-diagram text{fill:var(--ink)}
+.history-diagram .diagram-label{font-size:11.5px;font-weight:700;fill:#455567}
+.history-diagram figcaption{margin-top:6px}
+.worked-example h2{font-size:25px;margin:4px 0 11px}
+.worked-example h3{font-size:15px;color:var(--navy)}
+.source-map table{font-size:11px;line-height:1.35}
+@media print{
+  body{font-size:12.5px;line-height:1.52}
+  .page{min-height:294mm;display:flex;padding-top:11mm;padding-bottom:8mm;break-after:page}
+  .page:last-child{break-after:auto}
+  .footer{margin-top:auto}
+  .source-map h2{margin-top:9px}
+  .source-map th,.source-map td{padding:3px 6px}
+}
+
+figure {margin:12px 0}
+figure img {display:block;width:100%;max-height:85mm;object-fit:contain}
+h3 {color:var(--navy)}
+@media print {a {text-decoration:none}}
+
+.concept-flow{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 13px;padding:0}
+.concept-flow li{flex:1 1 145px;padding:7px 10px;background:var(--soft);border-left:3px solid var(--accent);font-size:12px}
+.concept-flow strong,.concept-flow span{display:block}
+.concept-flow strong{color:var(--navy);margin-bottom:2px}
+@media print{.concept-flow{break-inside:avoid}}
+</style></head><body><main>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<div class="heading-label">Chapter 8</div>
+<h1 id="statistical-validation-on-held-out-text">Statistical validation
+on held-out text</h1>
+<p>Chapter 7 used validation data to choose the ensemble weights. Once
+those weights are frozen, a held-out comparison can ask three different
+questions. How large is the loss gap, how precisely can we estimate it,
+and is the gain large enough to matter?</p>
+<p>I evaluated the frozen unigram, bigram, trigram, and ensemble models
+on 723 passages from the sequential Shakespeare test split. The
+vocabularies and model counts came from training. The smoothing
+constants from Section 2 and the EM weights from Section 7 were fixed
+before this evaluation. Negative log-likelihood (NLL) is measured in
+nats per target, with <code>&lt;EOS&gt;</code> included. There were
+83,132 character targets and 34,766 word targets. The character
+tokenizer is lossless here. Word tokenization maps 4.43% of the
+non-<code>&lt;EOS&gt;</code> targets to <code>&lt;UNK&gt;</code>, so
+word BPB is undefined under the lossless rule from Section 5.</p>
+<p>The ensemble had the lowest corpus NLL for both tokenizers, at 2.1008
+for characters and 3.8327 for words. I use
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>−</mo><mi>B</mi></mrow><annotation encoding="application/x-tex">A-B</annotation></semantics></math>
+throughout for loss differences, so a negative value favors
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>A</mi><annotation encoding="application/x-tex">A</annotation></semantics></math>.
+A model that wins on corpus NLL can still narrow or lose its lead on
+another metric. For instance, the word bigram had slightly lower Brier
+loss (0.6765) than the word ensemble (0.6855). The full metrics are in
+<a href="../results/section8/test_summary.csv">test_summary.csv</a>.</p>
+<h2 id="resample-paired-passages-to-estimate-the-corpus-gap">1. Resample
+paired passages to estimate the corpus gap</h2>
+<p>The larger gaps between model orders should be easier to distinguish
+from noise than the smaller character ensemble gain. Both models score
+the same passages. Subtracting their losses within each speech controls
+for difficulty shared by the two models. Resampling individual targets
+would break up runs of related predictions within a speech. I used a
+passage as the block and treated blocks as independent for inference.
+Neighboring speeches can still share a scene or speaker, so this is a
+working assumption for this split.</p>
+<p>Let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>b</mi></msub><mo>=</mo><msub><mi>L</mi><mi>A</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>b</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>−</mo><msub><mi>L</mi><mi>B</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>b</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">d_b=L_A(b)-L_B(b)</annotation></semantics></math>
+be the difference of mean NLLs on passage
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>,
+and let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mi>b</mi></msub><annotation encoding="application/x-tex">n_b</annotation></semantics></math>
+be its number of targets. For each of 5,000 bootstrap replicates I
+sampled
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>723</mn></mrow><annotation encoding="application/x-tex">B=723</annotation></semantics></math>
+passage indices
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>b</mi><mi>i</mi></msub><annotation encoding="application/x-tex">b_i</annotation></semantics></math>
+with replacement and computed the token-weighted corpus difference (Tok
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math>):</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mover><mi>Δ</mi><mo accent="true">̂</mo></mover><mo>*</mo></msup><mo>=</mo><mfrac><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover><msub><mi>n</mi><msub><mi>b</mi><mi>i</mi></msub></msub><msub><mi>d</mi><msub><mi>b</mi><mi>i</mi></msub></msub></mrow><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover><msub><mi>n</mi><msub><mi>b</mi><mi>i</mi></msub></msub></mrow></mfrac><mi>.</mi></mrow><annotation encoding="application/x-tex">\hat{\Delta}^{*}=\frac{\sum_{i=1}^{B} n_{b_i}d_{b_i}}{\sum_{i=1}^{B} n_{b_i}}.</annotation></semantics></math></p>
+<h2 id="test-the-mean-passage-gap-and-adjust-for-six-comparisons">2.
+Test the mean passage gap and adjust for six comparisons</h2>
+<p>The ordinary and adjusted bootstrap intervals use the same draws. The
+adjusted interval takes more extreme quantiles, replacing the tail
+probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mi>/</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">\alpha/2</annotation></semantics></math>
+with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mn>2</mn><mi>K</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\alpha/(2K)</annotation></semantics></math>.
+The paired
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+test asks whether the mean passage difference is zero. It gives all
+passages equal weight (Doc
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Δ</mi><mo>=</mo><mover><mi>d</mi><mo accent="true">‾</mo></mover></mrow><annotation encoding="application/x-tex">\Delta=\bar d</annotation></semantics></math>)
+and uses
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>=</mo><mover><mi>d</mi><mo accent="true">‾</mo></mover><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>s</mi><mi>d</mi></msub><mi>/</mi><msqrt><mi>B</mi></msqrt><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">t=\bar d/(s_d/\sqrt B)</annotation></semantics></math>,
+where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>s</mi><mi>d</mi></msub><annotation encoding="application/x-tex">s_d</annotation></semantics></math>
+is the sample standard deviation of the paired passage differences. The
+reference distribution has
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>−</mo><mn>1</mn><mo>=</mo><mn>722</mn></mrow><annotation encoding="application/x-tex">B-1=722</annotation></semantics></math>
+degrees of freedom. The six reported comparisons form the Bonferroni
+family, so the cutoff is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.05</mn><mi>/</mi><mn>6</mn><mo>≈</mo><mn>0.00833</mn></mrow><annotation encoding="application/x-tex">0.05/6\approx0.00833</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mrow><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">j</mi></mrow></msub><mo>=</mo><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>6</mn><mi>p</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p_{\mathrm{adj}}=\min(1,6p)</annotation></semantics></math>.
+The adjustment applies to this family.</p>
+<table>
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 19%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 19%" />
+<col style="width: 19%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Pair
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>−</mo><mi>B</mi></mrow><annotation encoding="application/x-tex">A-B</annotation></semantics></math>)</th>
+<th style="text-align: right;">Tok
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math></th>
+<th>95% Tok CI</th>
+<th>Bonferroni Tok CI</th>
+<th style="text-align: right;">Doc
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math></th>
+<th style="text-align: right;">Doc
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>p</mi><mrow><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">j</mi></mrow></msub><annotation encoding="application/x-tex">p_{\mathrm{adj}}</annotation></semantics></math>)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td style="text-align: right;">−0.0251</td>
+<td>[−0.0280, −0.0224]</td>
+<td>[−0.0291, −0.0216]</td>
+<td style="text-align: right;">−0.0549</td>
+<td style="text-align: right;">−19.33 (1.19e−66)</td>
+</tr>
+<tr class="even">
+<td>Char Trigram − Bigram</td>
+<td style="text-align: right;">−0.3627</td>
+<td>[−0.3723, −0.3525]</td>
+<td>[−0.3754, −0.3491]</td>
+<td style="text-align: right;">−0.2753</td>
+<td style="text-align: right;">−27.35 (8.24e−113)</td>
+</tr>
+<tr class="odd">
+<td>Char Bigram − Unigram</td>
+<td style="text-align: right;">−0.8823</td>
+<td>[−0.8988, −0.8669]</td>
+<td>[−0.9045, −0.8613]</td>
+<td style="text-align: right;">−1.0629</td>
+<td style="text-align: right;">−86.70 (underflow)</td>
+</tr>
+<tr class="even">
+<td>Word Ensemble − Bigram</td>
+<td style="text-align: right;">−0.5558</td>
+<td>[−0.5776, −0.5350]</td>
+<td>[−0.5852, −0.5280]</td>
+<td style="text-align: right;">−0.6147</td>
+<td style="text-align: right;">−51.77 (1.88e−244)</td>
+</tr>
+<tr class="odd">
+<td>Word Trigram − Bigram</td>
+<td style="text-align: right;">+0.6018</td>
+<td>[+0.5746, +0.6302]</td>
+<td>[+0.5659, +0.6403]</td>
+<td style="text-align: right;">+0.7381</td>
+<td style="text-align: right;">+38.62 (4.75e−177)</td>
+</tr>
+<tr class="even">
+<td>Word Trigram − Unigram</td>
+<td style="text-align: right;">+0.2906</td>
+<td>[+0.2429, +0.3401]</td>
+<td>[+0.2290, +0.3545]</td>
+<td style="text-align: right;">+0.4298</td>
+<td style="text-align: right;">+13.48 (2.53e−36)</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="../results/section8/paired_bootstrap.png"
+alt="All six token-weighted intervals exclude zero. The character ensemble’s interval stays inside the practical band of ±0.05 nats per target." />
+<figcaption aria-hidden="true">All six token-weighted intervals exclude
+zero. The character ensemble’s interval stays inside the practical band
+of ±0.05 nats per target.</figcaption>
+</figure>
+<p>All six Doc tests reject after adjustment, and all six token-weighted
+intervals exclude zero. The surprise was the word trigram. On validation
+it led the word unigram by 0.021 nats, and on test it trailed by 0.2906
+nats. The later test passages have a higher <code>&lt;UNK&gt;</code>
+rate (4.43% against 3.51% in validation). Sparse word contexts are one
+plausible reason why the trigram has trouble carrying its validation
+advantage over to this split. The split also changes the underlying
+text, so the higher unknown-token rate alone cannot explain the
+reversal. For a benchmark that will be used on later texts, the ranking
+on held-out passages is part of the evidence for choosing the order.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 01</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="how-much-information-does-a-passage-contain">How much
+information does a passage contain?</h1>
+<h2 id="check-dependence-between-nearby-loss-differences">3. Check
+dependence between nearby loss differences</h2>
+<p>I expected positive short-lag autocorrelation in the loss
+differences, since neighboring predictions can encounter the same
+unfamiliar word or recurring speaker cue. I concatenated the
+passage-level sequences to inspect lags 1 through 12, so the diagnostic
+includes the joins between passages. I compared standard errors from
+contiguous blocks of 1, 10, 50, 200, and 500 targets, discarding
+leftover targets for each fixed size. For passages I used the standard
+deviation of the token-weighted bootstrap replicates above. If the
+target losses were independent and had similar variances, the
+equal-block variance inflation factor
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">F</mi></mrow><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><msub><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">E</mi></mrow><mi>M</mi></msub><mi>/</mi><msub><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">E</mi></mrow><mn>1</mn></msub><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">\mathrm{VIF}=(\mathrm{SE}_{M}/\mathrm{SE}_{1})^2</annotation></semantics></math>
+would stay near one. The quantity
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mi>/</mi><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">F</mi></mrow></mrow><annotation encoding="application/x-tex">T/\mathrm{VIF}</annotation></semantics></math>
+expresses the observed precision on the scale of independent
+targets.</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 13%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Pair</th>
+<th>Unit</th>
+<th style="text-align: right;">Size (mean for passages)</th>
+<th style="text-align: right;">SE (nats)</th>
+<th style="text-align: right;">VIF</th>
+<th style="text-align: right;">Effective targets</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td>Target</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.00083</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">83,132</td>
+</tr>
+<tr class="even">
+<td>Char Ensemble − Trigram</td>
+<td>Fixed block</td>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;">0.00132</td>
+<td style="text-align: right;">2.55</td>
+<td style="text-align: right;">32,589</td>
+</tr>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td>Fixed block</td>
+<td style="text-align: right;">500</td>
+<td style="text-align: right;">0.00163</td>
+<td style="text-align: right;">3.89</td>
+<td style="text-align: right;">21,374</td>
+</tr>
+<tr class="even">
+<td>Char Ensemble − Trigram</td>
+<td>Passage</td>
+<td style="text-align: right;">114.98</td>
+<td style="text-align: right;">0.00146</td>
+<td style="text-align: right;">3.14</td>
+<td style="text-align: right;">26,450</td>
+</tr>
+<tr class="odd">
+<td>Word Ensemble − Bigram</td>
+<td>Target</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.00869</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">34,766</td>
+</tr>
+<tr class="even">
+<td>Word Ensemble − Bigram</td>
+<td>Fixed block</td>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;">0.01082</td>
+<td style="text-align: right;">1.55</td>
+<td style="text-align: right;">22,462</td>
+</tr>
+<tr class="odd">
+<td>Word Ensemble − Bigram</td>
+<td>Fixed block</td>
+<td style="text-align: right;">500</td>
+<td style="text-align: right;">0.01177</td>
+<td style="text-align: right;">1.83</td>
+<td style="text-align: right;">18,953</td>
+</tr>
+<tr class="even">
+<td>Word Ensemble − Bigram</td>
+<td>Passage</td>
+<td style="text-align: right;">48.09</td>
+<td style="text-align: right;">0.01074</td>
+<td style="text-align: right;">1.53</td>
+<td style="text-align: right;">22,767</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="../results/section8/token_dependence.png"
+alt="Autocorrelation of loss gaps and standard-error inflation by block size" />
+<figcaption aria-hidden="true">Autocorrelation of loss gaps and
+standard-error inflation by block size</figcaption>
+</figure>
+<p>Lag 1 was positive for both comparisons (0.316 for characters, 0.130
+for words). Words dipped to −0.081 at lag 2. Alternation between words
+and standalone spaces could contribute to that pattern. For the
+character contrast, the passage-level SE was about 1.77 times the
+single-target SE. The VIF at 500 targets was larger still. Those blocks
+can span several related speeches, and the fixed-size blocks and
+variable-length passages also group the data differently. For model
+comparisons on text, the nominal number of predictions can greatly
+overstate the information available for an error bar.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 02</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h2 id="estimate-power-for-a-passage-mean-effect">4. Estimate power for
+a passage-mean effect</h2>
+<p>For the two ensemble comparisons, the power calculation asks how much
+text would be needed to detect a specified Doc effect
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>δ</mi><annotation encoding="application/x-tex">\delta</annotation></semantics></math>.
+With passage-difference SD
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>σ</mi><mi>d</mi></msub><annotation encoding="application/x-tex">\sigma_d</annotation></semantics></math>,
+put
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>λ</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>δ</mi><mo stretchy="true" form="postfix">|</mo></mrow><msqrt><mi>B</mi></msqrt><mi>/</mi><msub><mi>σ</mi><mi>d</mi></msub></mrow><annotation encoding="application/x-tex">\lambda=|\delta|\sqrt B/\sigma_d</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>z</mi><mo>=</mo><msub><mi>z</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi><mi>/</mi><mn>2</mn></mrow></msub></mrow><annotation encoding="application/x-tex">z=z_{1-\alpha/2}</annotation></semantics></math>.
+For a two-sided normal approximation the power at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+passages is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Φ</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>λ</mi><mo>−</mo><mi>z</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mi>Φ</mi><mrow><mo stretchy="true" form="prefix">(</mo><mo>−</mo><mi>λ</mi><mo>−</mo><mi>z</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\Phi(\lambda-z)+\Phi(-\lambda-z)</annotation></semantics></math>.
+The planning estimate for 80% power rounds up
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mrow><mo stretchy="true" form="prefix">[</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>z</mi><mo>+</mo><msub><mi>z</mi><mn>0.80</mn></msub><mo stretchy="true" form="postfix">)</mo></mrow><msub><mi>σ</mi><mi>d</mi></msub><mi>/</mi><mrow><mo stretchy="true" form="prefix">|</mo><mi>δ</mi><mo stretchy="true" form="postfix">|</mo></mrow><mo stretchy="true" form="postfix">]</mo></mrow><mn>2</mn></msup><annotation encoding="application/x-tex">[(z+z_{0.80})\sigma_d/|\delta|]^2</annotation></semantics></math>,
+using the nearer rejection tail. The calculation uses the measured
+test-set SD to show how power would change for different effect sizes. I
+expected the higher-variance word contrast to need many more passages
+for the same size effect.</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Pair</th>
+<th style="text-align: right;">Doc effect (nats)</th>
+<th style="text-align: right;">Blocks at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math></th>
+<th style="text-align: right;">Blocks at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mi>/</mi><mn>6</mn></mrow><annotation encoding="application/x-tex">\alpha/6</annotation></semantics></math></th>
+<th style="text-align: right;">Power at 723,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math></th>
+<th style="text-align: right;">Power at 723,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mi>/</mi><mn>6</mn></mrow><annotation encoding="application/x-tex">\alpha/6</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td style="text-align: right;">0.01</td>
+<td style="text-align: right;">457</td>
+<td style="text-align: right;">705</td>
+<td style="text-align: right;">94.1%</td>
+<td style="text-align: right;">81.2%</td>
+</tr>
+<tr class="even">
+<td>Char Ensemble − Trigram</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">115</td>
+<td style="text-align: right;">177</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">100.0%</td>
+</tr>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td style="text-align: right;">0.05</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">100.0%</td>
+</tr>
+<tr class="even">
+<td>Word Ensemble − Bigram</td>
+<td style="text-align: right;">0.01</td>
+<td style="text-align: right;">8,002</td>
+<td style="text-align: right;">12,346</td>
+<td style="text-align: right;">13.4%</td>
+<td style="text-align: right;">3.6%</td>
+</tr>
+<tr class="odd">
+<td>Word Ensemble − Bigram</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">2,001</td>
+<td style="text-align: right;">3,087</td>
+<td style="text-align: right;">39.2%</td>
+<td style="text-align: right;">17.0%</td>
+</tr>
+<tr class="even">
+<td>Word Ensemble − Bigram</td>
+<td style="text-align: right;">0.05</td>
+<td style="text-align: right;">321</td>
+<td style="text-align: right;">494</td>
+<td style="text-align: right;">98.8%</td>
+<td style="text-align: right;">94.2%</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="../results/section8/power_curves.png"
+alt="Normal-approximation power at alpha 0.05 and the Bonferroni cutoff" />
+<figcaption aria-hidden="true">Normal-approximation power at alpha 0.05
+and the Bonferroni cutoff</figcaption>
+</figure>
+<p>The word SD was 0.3193 against 0.0763 for characters. Squaring their
+ratio gives roughly 17.5 times the passage count at the same target
+power, before rounding. For a word gap of 0.05 nats, the Bonferroni
+cutoff raises the estimate from 321 to 494 passages. At the test size, a
+0.01-nat word gap would be hard to distinguish from noise even before
+adjustment. The normal calculation can be optimistic with very few
+passages because Student’s
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+has heavier tails. For planning a comparison on new text, I would use
+pilot passages to estimate the SD and size the test for the smaller
+effects I want to detect.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 03</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="do-the-same-models-get-different-tokens-right">Do the same
+models get different tokens right?</h1>
+<h2 id="test-paired-accuracy-with-mcnemar">5. Test paired accuracy with
+McNemar</h2>
+<p>For a pair of Top-1 decisions on one target,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mn>10</mn></msub><annotation encoding="application/x-tex">n_{10}</annotation></semantics></math>
+counts cases only
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>A</mi><annotation encoding="application/x-tex">A</annotation></semantics></math>
+gets right and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mn>01</mn></msub><annotation encoding="application/x-tex">n_{01}</annotation></semantics></math>
+counts cases only
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+gets right. Under equal marginal accuracy and independent units,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mn>10</mn></msub><annotation encoding="application/x-tex">n_{10}</annotation></semantics></math>
+conditional on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><msub><mi>n</mi><mn>10</mn></msub><mo>+</mo><msub><mi>n</mi><mn>01</mn></msub></mrow><annotation encoding="application/x-tex">m=n_{10}+n_{01}</annotation></semantics></math>
+follows
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">B</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo>,</mo><mfrac displaystyle="false"><mn>1</mn><mn>2</mn></mfrac><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\mathrm{Binomial}(m,\tfrac12)</annotation></semantics></math>.
+The exact two-sided
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+doubles the lower binomial tail at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>n</mi><mn>10</mn></msub><mo>,</mo><msub><mi>n</mi><mn>01</mn></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\min(n_{10},n_{01})</annotation></semantics></math>,
+capped at one. The continuity-corrected statistic is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>max</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0</mn><mo>,</mo><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>n</mi><mn>10</mn></msub><mo>−</mo><msub><mi>n</mi><mn>01</mn></msub><mo stretchy="true" form="postfix">|</mo></mrow><mo>−</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mi>/</mi><mi>m</mi></mrow><annotation encoding="application/x-tex">\max(0,|n_{10}-n_{01}|-1)^2/m</annotation></semantics></math>
+for
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">m&gt;0</annotation></semantics></math>.</p>
+<p>To isolate dependence while keeping the marginal accuracies equal
+under the null, I simulated 500 sequences of 1,000 paired decisions per
+regime. The chain starts from the state probabilities and copies the
+preceding state with probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ρ</mi><annotation encoding="application/x-tex">\rho</annotation></semantics></math>,
+otherwise drawing a fresh state. Under
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mn>0</mn></msub><annotation encoding="application/x-tex">H_0</annotation></semantics></math>,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mn>10</mn></msub><mo>=</mo><msub><mi>p</mi><mn>01</mn></msub><mo>=</mo><mn>0.15</mn></mrow><annotation encoding="application/x-tex">p_{10}=p_{01}=0.15</annotation></semantics></math>.
+The difference score for one decision is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">+1</annotation></semantics></math>,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>−</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">-1</annotation></semantics></math>,
+or zero, with
+lag-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math>
+correlation
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>ρ</mi><mi>k</mi></msup><annotation encoding="application/x-tex">\rho^k</annotation></semantics></math>.
+The asymptotic variance multiplier is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>+</mo><mn>2</mn><msubsup><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>∞</mi></msubsup><msup><mi>ρ</mi><mi>k</mi></msup><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>+</mo><mi>ρ</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><mi>ρ</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1+2\sum_{k=1}^\infty \rho^k=(1+\rho)/(1-\rho)</annotation></semantics></math>.
+I expected higher persistence to raise the mean naive
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>χ</mi><mn>2</mn></msup><annotation encoding="application/x-tex">\chi^2</annotation></semantics></math>
+and the false-positive rate even though both models retain equal
+marginal accuracy.</p>
+<figure>
+<img src="../results/section8/mcnemar_dependence.png"
+alt="Synthetic McNemar null rejection and mean chi-square against asymptotic reference curves" />
+<figcaption aria-hidden="true">Synthetic McNemar null rejection and mean
+chi-square against asymptotic reference curves</figcaption>
+</figure>
+<p>The continuity-corrected test rejected 5.4% of independent null
+sequences and 48.0% of null sequences at
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ρ</mi><mo>=</mo><mn>0.8</mn></mrow><annotation encoding="application/x-tex">\rho=0.8</annotation></semantics></math>.
+The mean statistic rose from 0.98 to 8.35, near asymptotic references
+one and nine. Finite sequence length, the continuity correction, and
+simulation variation can account for differences from the reference
+curves. Under the independent alternative
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mn>10</mn></msub><mo>=</mo><mn>0.18</mn></mrow><annotation encoding="application/x-tex">p_{10}=0.18</annotation></semantics></math>,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mn>01</mn></msub><mo>=</mo><mn>0.12</mn></mrow><annotation encoding="application/x-tex">p_{01}=0.12</annotation></semantics></math>),
+rejection was 92.6%. The exact binomial version also over-rejected under
+dependence because it uses the same independence assumption. The five
+regimes are in <a
+href="../results/section8/mcnemar_synthetic.csv">mcnemar_synthetic.csv</a>.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 04</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h2 id="sample-one-decision-per-passage">Sample one decision per
+passage</h2>
+<p>For real text I sampled one uniform target per passage, including
+<code>&lt;EOS&gt;</code>, and used the same targets for both models in
+each pair. This gives each passage one vote and avoids within-passage
+clusters. The independence of different passages is still an assumption.
+I expected few discordances for the character ensemble and trigram
+because their overall Top-1 rates are close.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Pair</th>
+<th
+style="text-align: right;"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mn>10</mn></msub><annotation encoding="application/x-tex">n_{10}</annotation></semantics></math></th>
+<th
+style="text-align: right;"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mn>01</mn></msub><annotation encoding="application/x-tex">n_{01}</annotation></semantics></math></th>
+<th style="text-align: right;">Corrected
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>χ</mi><mn>2</mn></msup><annotation encoding="application/x-tex">\chi^2</annotation></semantics></math></th>
+<th style="text-align: right;">Exact
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Char Ensemble − Trigram</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.50</td>
+<td style="text-align: right;">0.500</td>
+</tr>
+<tr class="even">
+<td>Char Trigram − Bigram</td>
+<td style="text-align: right;">109</td>
+<td style="text-align: right;">28</td>
+<td style="text-align: right;">46.72</td>
+<td style="text-align: right;">1.74e−12</td>
+</tr>
+<tr class="odd">
+<td>Word Ensemble − Bigram</td>
+<td style="text-align: right;">24</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">9.63</td>
+<td style="text-align: right;">0.00143</td>
+</tr>
+</tbody>
+</table>
+<p>Only two sampled decisions distinguish the character ensemble from
+the trigram, so the result supplies little evidence of an accuracy gap.
+Using every target in a naive McNemar test would group dependent
+decisions and change the weighting toward long speeches. Even with
+independent targets, a true accuracy gap tends to produce a larger
+statistic at larger sample sizes, so comparing real-text statistics from
+the two sample sizes cannot isolate dependence. For full-text accuracy I
+would resample the paired passages and recompute a token-weighted
+accuracy gap.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 05</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="are-the-differences-large-enough-to-matter">Are the differences
+large enough to matter?</h1>
+<h2 id="compare-loss-gaps-with-a-practical-threshold">6. Compare loss
+gaps with a practical threshold</h2>
+<p>I used an absolute corpus gap of 0.05 nats per target as a practical
+threshold, about a 5% relative perplexity change since
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">P</mi><mi mathvariant="normal">L</mi></mrow><mi>A</mi></msub><mi>/</mi><msub><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">P</mi><mi mathvariant="normal">L</mi></mrow><mi>B</mi></msub><mo>=</mo><msup><mi>e</mi><msub><mi>Δ</mi><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">k</mi></mrow></msub></msup></mrow><annotation encoding="application/x-tex">\mathrm{PPL}_A/\mathrm{PPL}_B=e^{\Delta_{\mathrm{Tok}}}</annotation></semantics></math>.
+Five of the six reported pairs cross that threshold. The word ensemble
+lowers perplexity from 80.52 to 46.19 over the word bigram. The
+character ensemble changes it from 8.38 to 8.17 over the trigram and
+raises Top-1 accuracy by 0.095 percentage points. Its average passage
+gain, 0.0549 nats, is larger than its corpus gain, 0.0251 nats, because
+length weighting pulls the measured gain toward zero here. The corpus
+interval is narrow and sits inside the practical band. On a
+latency-sensitive character model, I would weigh that corpus gain
+against serving an extra mixture.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 06</span></footer>
+</section>
+<section class="page">
+<header class="head-bar"><span>Probabilistic Language Model from Scratch</span><span>Internship study report</span></header>
+<h1 id="methods-and-source-files">Methods and source files</h1>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>Role in this chapter</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>collect_passage_nlls</code></a></td>
+<td>Collects mean passage NLL and target counts for pairing and
+weighting.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>paired_bootstrap_ci</code></a></td>
+<td>Resamples paired observations and forms percentile intervals, with
+target counts supplied as weights for corpus NLL.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>paired_t_test</code>,
+<code>bonferroni_correction</code></a></td>
+<td>Tests the mean paired passage difference and adjusts the reported
+family of comparisons.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>block_means</code>,
+<code>lag_autocorrelation</code>, <code>block_se_and_vif</code></a></td>
+<td>Groups consecutive losses and measures dependence and its effect on
+standard errors.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>paired_test_power</code>,
+<code>required_blocks_for_power</code></a></td>
+<td>Estimate two-sided power and the passage count needed for a
+specified effect.</td>
+</tr>
+<tr class="even">
+<td><a
+href="../src/probabilistic_lm/validation.py"><code>mcnemar_test</code></a></td>
+<td>Counts discordances and returns exact and chi-square results for
+paired correctness decisions.</td>
+</tr>
+<tr class="odd">
+<td><a
+href="../src/probabilistic_lm/evaluation.py"><code>evaluate_passages</code></a></td>
+<td>Reports held-out loss, perplexity, accuracy, and other predictive
+metrics.</td>
+</tr>
+</tbody>
+</table>
+<p>Reproduce with base seed 42 using <a
+href="../experiments/sec08_validation.py"><code>sec08_validation.py</code></a>.
+From the model repository, run
+<code>PYTHONPATH=src .venv/bin/python experiments/sec08_validation.py</code>.
+The <a href="../results/section8/">saved outputs</a> contain the full
+comparisons and diagnostics.</p>
+<h2 id="worked-example-keep-the-speech-together">Worked example · Keep
+the speech together</h2>
+<p>Suppose three passages have the following paired mean losses. The
+last column is the contribution to the numerator of the token-weighted
+difference.</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+<col style="width: 17%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Passage</th>
+<th style="text-align: right;">Targets
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mi>b</mi></msub><annotation encoding="application/x-tex">n_b</annotation></semantics></math></th>
+<th style="text-align: right;">Loss A</th>
+<th style="text-align: right;">Loss B</th>
+<th style="text-align: right;">Difference
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>b</mi></msub><annotation encoding="application/x-tex">d_b</annotation></semantics></math></th>
+<th
+style="text-align: right;"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>n</mi><mi>b</mi></msub><msub><mi>d</mi><mi>b</mi></msub></mrow><annotation encoding="application/x-tex">n_b d_b</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">1.8</td>
+<td style="text-align: right;">2.0</td>
+<td style="text-align: right;">−0.2</td>
+<td style="text-align: right;">−2</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">2.1</td>
+<td style="text-align: right;">2.0</td>
+<td style="text-align: right;">+0.1</td>
+<td style="text-align: right;">+3</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">1.7</td>
+<td style="text-align: right;">2.0</td>
+<td style="text-align: right;">−0.3</td>
+<td style="text-align: right;">−3</td>
+</tr>
+</tbody>
+</table>
+<p>The mean passage gap is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mo>−</mo><mn>0.2</mn><mo>+</mo><mn>0.1</mn><mo>−</mo><mn>0.3</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>3</mn><mo>=</mo><mo>−</mo><mn>0.1333</mn></mrow><annotation encoding="application/x-tex">(-0.2+0.1-0.3)/3=-0.1333</annotation></semantics></math>
+nats per target. The corpus gap is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mo>−</mo><mn>2</mn><mo>+</mo><mn>3</mn><mo>−</mo><mn>3</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>50</mn><mo>=</mo><mo>−</mo><mn>0.040</mn></mrow><annotation encoding="application/x-tex">(-2+3-3)/50=-0.040</annotation></semantics></math>
+nats per target. Passage 2 favors B and contains most of the targets, so
+the corpus estimate gives it more influence.</p>
+<ol class="concept-flow" aria-label="The resampling unit">
+<li>
+<strong>Keep one record per passage</strong><span>Target count, loss A,
+and loss B travel together.</span>
+</li>
+<li>
+<strong>Draw passage records</strong><span>A record can appear more than
+once.</span>
+</li>
+<li>
+<strong>Recompute the corpus gap</strong><span>Divide the sampled total
+loss gap by the sampled target count.</span>
+</li>
+</ol>
+<p>For one bootstrap draw, take passage indices
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mn>2</mn><mo>,</mo><mn>2</mn><mo>,</mo><mn>3</mn><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(2,2,3)</annotation></semantics></math>.
+The corpus gap for this replicate is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>3</mn><mo>+</mo><mn>3</mn><mo>−</mo><mn>3</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mrow><mo stretchy="true" form="prefix">(</mo><mn>30</mn><mo>+</mo><mn>30</mn><mo>+</mo><mn>10</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mo>+</mo><mn>0.0429</mn></mrow><annotation encoding="application/x-tex">(3+3-3)/(30+30+10)=+0.0429</annotation></semantics></math>
+nats per target. That replicate favors B. The interval comes from the
+distribution across many such draws, using the same sign convention each
+time.</p>
+<footer class="footer"><span>Statistical validation on held-out text</span><span class="page-num">08 / 07</span></footer>
+</section>
+</main></body></html>
