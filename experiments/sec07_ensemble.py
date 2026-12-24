@@ -48,8 +48,25 @@ WORD_CONTEXTS = [
 ]
 
 
+def _topk_threshold(targets, k):
+    """Return (kth_prob, tie_credit) for expected top-k accuracy over ties."""
+    floor = targets.min()
+    above = targets[targets > floor]
+    if len(above) < k:
+        n_higher = len(above)
+        n_tied = len(targets) - n_higher
+        return floor, min(1.0, (k - n_higher) / n_tied)
+    # If k tokens have >= 1% mass, only those tokens can make the top k.
+    likely = above[above >= 0.01]
+    pool = likely if len(likely) >= k else above
+    kth = np.partition(pool, len(pool) - k)[-k]
+    n_higher = np.count_nonzero(pool > kth)
+    n_tied = np.count_nonzero(pool == kth)
+    return kth, min(1.0, (k - n_higher) / n_tied)
+
+
 def score_model(model, passages, seed):
-    """Score the fitted Bayesian n-grams and their mixture with one pass per split."""
+    """Score a fitted Bayesian n-gram or ensemble in one pass per split."""
     prob_fn = make_prob_fn(model)
     rng = np.random.default_rng(seed)
     ctx_len = model.order - 1
@@ -64,25 +81,10 @@ def score_model(model, passages, seed):
             probs[EOS_ID:] = 1.0 / model.num_targets
         else:
             probs = prob_fn(ctx)
-        confidence = float(probs.max())
-        best = np.flatnonzero(probs == confidence)
-        targets = probs[EOS_ID:]
-        floor = targets.min()
-        above_floor = targets[targets > floor]
-        if len(above_floor) < TOP_K:
-            kth = floor
-            n_higher = len(above_floor)
-            n_tied = len(targets) - n_higher
-        else:
-            # If five tokens have at least 1% mass, only those tokens can make the top five.
-            likely = above_floor[above_floor >= 0.01]
-            if len(likely) >= TOP_K:
-                above_floor = likely
-            kth = np.partition(above_floor, len(above_floor) - TOP_K)[-TOP_K]
-            n_higher = np.count_nonzero(above_floor > kth)
-            n_tied = np.count_nonzero(above_floor == kth)
-        kth_credit = min(1.0, (TOP_K - n_higher) / n_tied)
-        return probs, confidence, best, kth, kth_credit, float(np.sum(probs * probs))
+        conf = float(probs.max())
+        best = np.flatnonzero(probs == conf)
+        kth, kth_credit = _topk_threshold(probs[EOS_ID:], TOP_K)
+        return probs, conf, best, kth, kth_credit, float(np.sum(probs * probs))
 
     doc_nlls, confidences, correct = [], [], []
     total_nll = total_top1 = total_top5 = total_brier = unseen = 0.0
@@ -96,21 +98,21 @@ def score_model(model, passages, seed):
             if is_ngram and ctx not in model.context_totals:
                 unseen += 1
                 ctx = None
-            probs, confidence, best, kth, kth_credit, sum_p2 = context_scores(ctx)
+            probs, conf, best, kth, kth_credit, sum_p2 = context_scores(ctx)
             target = seq[i]
             p_y = float(probs[target])
             nll += nll_from_prob(p_y)
             brier += sum_p2 - 2.0 * p_y + 1.0
-            if p_y == confidence:
+            if p_y == conf:
                 top1 += 1.0 / len(best)
             if p_y > kth:
                 top5 += 1.0
             elif p_y == kth:
                 top5 += kth_credit
-            # Calibration uses one sampled tie-break. Top-k gives expected credit over ties.
-            prediction = best[0] if len(best) == 1 else rng.choice(best)
-            confidences.append(confidence)
-            correct.append(float(prediction == target))
+            # Calibration uses one sampled tie-break; top-k gives expected credit over ties.
+            pred = best[0] if len(best) == 1 else rng.choice(best)
+            confidences.append(conf)
+            correct.append(float(pred == target))
         doc_nlls.append(nll / (len(passage) + 1))
         total_nll += nll
         total_top1 += top1
@@ -128,11 +130,8 @@ def score_model(model, passages, seed):
     }, cal, confidences, correct
 
 
-def main():
-    data = load_shakespeare()
-    val_raw = data["splits"]["validation"]
-    gut_raw = split_passages(load_gutenberg_text(GUTENBERG_PATH))
-
+def fit_models(data, gut_raw):
+    """Prepare encoded splits and fit Bayesian 1/2/3-gram models for char and word."""
     specs = [
         ("char", data["character"], tokenize_chars, CHAR_ALPHAS, CHAR_CONTEXTS),
         ("word", data["word"], tokenize_words, WORD_ALPHAS, WORD_CONTEXTS),
@@ -144,12 +143,15 @@ def main():
             "vocab": vocab, "tokenize": tokenize, "contexts": contexts, "val": cfg["val"],
             "gutenberg": [vocab.encode(tokenize(p)) for p in gut_raw],
         }
-        models[tok] = []
-        for order in (1, 2, 3):
-            model = NGramModel(order, len(vocab), "bayesian", alphas[order])
-            models[tok].append(model.fit(cfg["train"]))
+        models[tok] = [
+            NGramModel(order, len(vocab), "bayesian", alphas[order]).fit(cfg["train"])
+            for order in (1, 2, 3)
+        ]
+    return tokenizers, models
 
-    # 1. Validation weight tuning via EM
+
+def run_weight_tuning(models, tokenizers):
+    """Fit EM ensemble weights on validation data for both tokenizers."""
     weight_rows, weights, ensembles = [], {}, {}
     for tok in ("char", "word"):
         p_val = collect_component_probs(models[tok], tokenizers[tok]["val"])
@@ -163,8 +165,10 @@ def main():
             "w3_em": float(w_em[2]), "val_nll_em": nll_em, "val_nll_equal": nll_eq,
             "val_nll_uni": indiv[0], "val_nll_bi": indiv[1], "val_nll_tri": indiv[2],
         })
-    save_csv(OUT_DIR / "weights_tuning.csv", weight_rows)
+    return weight_rows, weights, ensembles
 
+
+def plot_weight_tuning(weight_rows, weights):
     fig, (ax_nll, ax_w) = plt.subplots(1, 2, figsize=(10, 4))
     nll_labels = ["Unigram", "Bigram", "Trigram", "Equal", "EM\nEnsemble"]
     nll_keys = ["val_nll_uni", "val_nll_bi", "val_nll_tri", "val_nll_equal", "val_nll_em"]
@@ -172,10 +176,8 @@ def main():
     for idx, row in enumerate(weight_rows):
         label = ["Character", "Word"][idx]
         offset = (idx - 0.5) * bar_w
-        vals = [row[k] for k in nll_keys]
-        ax_nll.bar(np.arange(5) + offset, vals, bar_w, label=label)
-        w = weights[row["tokenizer"]]
-        bars = ax_w.bar(np.arange(3) + offset, w, bar_w, label=label)
+        ax_nll.bar(np.arange(5) + offset, [row[k] for k in nll_keys], bar_w, label=label)
+        bars = ax_w.bar(np.arange(3) + offset, weights[row["tokenizer"]], bar_w, label=label)
         ax_w.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
     ax_nll.set(xticks=np.arange(5), xticklabels=nll_labels,
                ylabel="Validation NLL (nats/token)", title="Validation NLL by Model")
@@ -186,9 +188,10 @@ def main():
         ax.legend()
     save_fig(fig, OUT_DIR / "ensemble_weights.png")
 
-    # 2. Law of Total Expectation and Law of Total Variance
-    var_examples = []
-    var_corpus = {}
+
+def run_variance_decomposition(models, weights, tokenizers):
+    """Decompose indicator variance into within-model and between-model parts."""
+    var_examples, var_corpus = [], {}
     for tok in ("char", "word"):
         cfg = tokenizers[tok]
         ind_tok = INDICATORS[tok]
@@ -206,8 +209,10 @@ def main():
         for split in ("val", "gutenberg"):
             cv = corpus_indicator_variance(models[tok], weights[tok], cfg[split], tok_id)
             var_corpus[f"{tok}_{split}"] = {"target_token": ind_tok, **cv}
-    save_csv(OUT_DIR / "variance_examples.csv", var_examples)
+    return var_examples, var_corpus
 
+
+def plot_variance_decomposition(var_examples):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     for ax, tok in zip(axes, ("char", "word")):
         sub = [r for r in var_examples if r["tokenizer"] == tok]
@@ -218,8 +223,7 @@ def main():
         ax.bar(xs, within, color="tab:blue", label="Within model")
         ax.bar(xs, between, bottom=within, color="tab:orange", label="Between models")
         for idx, row in enumerate(sub):
-            share = 100 * row["between_share"]
-            ax.text(idx, row["total_var"] + 0.02 * ymax, f"{share:.1f}%", ha="center", fontsize=8)
+            ax.text(idx, row["total_var"] + 0.02 * ymax, f"{100 * row['between_share']:.1f}%", ha="center", fontsize=8)
         ax.set(xticks=xs, ylabel="Variance", ylim=(0, 1.18 * ymax),
                title=f"{tok.title()} indicator for {INDICATORS[tok]!r}")
         ax.set_xticklabels([f"{r['context']}\n({r['note']})" for r in sub], fontsize=8)
@@ -227,15 +231,16 @@ def main():
         ax.legend(loc="upper right")
     save_fig(fig, OUT_DIR / "total_variance.png")
 
-    # 3. Step-level vs. Sequence-level model selection
-    step_seq_rows, gaps = [], {}
+
+def run_step_vs_sequence(models, weights, tokenizers):
+    """Compare step-level and sequence-level mixtures on Val and Gutenberg."""
+    rows, gaps = [], {}
     for tok in ("char", "word"):
         for split in ("val", "gutenberg"):
-            enc = tokenizers[tok][split]
-            res = compare_step_vs_sequence(models[tok], weights[tok], enc)
+            res = compare_step_vs_sequence(models[tok], weights[tok], tokenizers[tok][split])
             if tok == "word":
                 gaps[split] = [d["gap_seq_minus_step"] for d in res["per_doc"]]
-            step_seq_rows.append({
+            rows.append({
                 "tokenizer": tok, "split": split,
                 "best_single_tok_nll": res["best_single_tok_nll"],
                 "seq_tok_nll": res["seq_tok_nll"], "step_tok_nll": res["step_tok_nll"],
@@ -244,18 +249,21 @@ def main():
                 "mean_max_post": res["mean_max_posterior"],
                 "step_beats_seq_doc_rate": res["step_beats_seq_doc_rate"],
             })
-    save_csv(OUT_DIR / "step_vs_sequence.csv", step_seq_rows)
+    return rows, gaps
 
+
+def plot_step_vs_sequence(step_seq_rows, gaps):
     fig, (ax_bar, ax_hist) = plt.subplots(1, 2, figsize=(11, 4))
     groups = ["Char\nVal", "Char\nGutenberg", "Word\nVal", "Word\nGutenberg"]
     xs, bw = np.arange(len(groups)), 0.25
-    keys = ["best_single_tok_nll", "seq_tok_nll", "step_tok_nll"]
-    labels = ["Best single", "Seq mixture", "Step mixture"]
-    for i, (key, label) in enumerate(zip(keys, labels)):
+    for i, (key, label) in enumerate([
+        ("best_single_tok_nll", "Best single"),
+        ("seq_tok_nll", "Seq mixture"),
+        ("step_tok_nll", "Step mixture"),
+    ]):
         ax_bar.bar(xs + (i - 1) * bw, [r[key] for r in step_seq_rows], bw, label=label)
     ax_bar.set(xticks=xs, xticklabels=groups, ylabel="Token-level NLL (nats)",
                title="Step-Level vs. Sequence-Level Mixture")
-    # Use common bins so both word splits are on the same scale.
     lo, hi = np.percentile(gaps["val"] + gaps["gutenberg"], [0.5, 99.5])
     hist_bins = np.linspace(min(-0.2, lo), hi, 35)
     for split, label in [("val", "Word Val"), ("gutenberg", "Word Gutenberg")]:
@@ -268,12 +276,14 @@ def main():
         ax.legend()
     save_fig(fig, OUT_DIR / "step_vs_sequence.png")
 
-    # 4 and 5. Calibration, accept/reject, and distribution shift
+
+def run_shift_and_calibration(models, ensembles, tokenizers, val_raw, gut_raw):
+    """Evaluate all models under shift and compute ensemble calibration & accept/reject curves."""
     thresholds = np.linspace(0.0, 1.0, 101)
     tau_star = bayes_accept_threshold(COST_ERROR, COST_REJECT)
-    shift_rows, ar_rows, corpus_stats = [], [], {}
-    reliability_examples = {}
+    shift_rows, ar_rows, corpus_stats, reliability_examples = [], [], {}, {}
     fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+
     for col, tok in enumerate(("char", "word")):
         cfg = tokenizers[tok]
         ax_cal, ax_ar = axes[:, col]
@@ -292,20 +302,17 @@ def main():
             }
             for idx, (name, model) in enumerate(named_models):
                 scores, cal, confs, hits = score_model(model, enc, SEED + idx)
-                shift_rows.append({
-                    "tokenizer": tok, "split": split, "model": name, "unk_rate": unk_rate, **scores,
-                })
+                shift_rows.append({"tokenizer": tok, "split": split, "model": name, "unk_rate": unk_rate, **scores})
+
             # The ensemble is last in MODEL_NAMES and supplies the reliability and cost curves.
             confs, hits = np.asarray(confs), np.asarray(hits)
             bayes = accept_reject_metrics(confs, hits, tau_star, COST_ERROR, COST_REJECT)
-            sweep = [accept_reject_metrics(confs, hits, t, COST_ERROR, COST_REJECT)
-                     for t in thresholds]
+            sweep = [accept_reject_metrics(confs, hits, t, COST_ERROR, COST_REJECT) for t in thresholds]
             best = min(sweep, key=lambda r: r["expected_cost"])
             ar_rows.append({
                 "tokenizer": tok, "split": split, "model": "ensemble", "cost_error": COST_ERROR,
                 "cost_reject": COST_REJECT, "tau_star": tau_star,
-                "always_accept_cost": bayes["always_accept_cost"],
-                "always_reject_cost": COST_REJECT,
+                "always_accept_cost": bayes["always_accept_cost"], "always_reject_cost": COST_REJECT,
                 "bayes_coverage": bayes["coverage"], "bayes_sel_acc": bayes["selective_acc"],
                 "bayes_cost": bayes["expected_cost"], "emp_best_tau": best["threshold"],
                 "emp_best_cost": best["expected_cost"],
@@ -314,14 +321,14 @@ def main():
             if split == "gutenberg":
                 example_bins = [0, 8] if tok == "char" else [4]
                 reliability_examples[tok] = [cal["bins"][b] for b in example_bins]
+
             bins = [b for b in cal["bins"] if b["count"] > 0]
-            xs = [b["mean_conf"] for b in bins]
-            ys = [b["mean_acc"] for b in bins]
-            ax_cal.plot(xs, ys, "o-", ms=4, color=color, label=f"{label} (ECE={cal['ece']:.3f})")
+            ax_cal.plot([b["mean_conf"] for b in bins], [b["mean_acc"] for b in bins],
+                        "o-", ms=4, color=color, label=f"{label} (ECE={cal['ece']:.3f})")
             ax_ar.plot(thresholds, [r["expected_cost"] for r in sweep], color=color, label=label)
             ax_ar.scatter(best["threshold"], best["expected_cost"], color=color, s=50, zorder=5)
-            ax_ar.scatter(tau_star, bayes["expected_cost"], color=color, marker="*", s=110,
-                          edgecolor="black", zorder=6)
+            ax_ar.scatter(tau_star, bayes["expected_cost"], color=color, marker="*", s=110, edgecolor="black", zorder=6)
+
         ax_cal.set(xlim=(0, 1), ylim=(0, 1), xlabel="Mean predicted confidence",
                    ylabel="Empirical accuracy", title=f"{tok.title()} Ensemble Reliability")
         ax_ar.axvline(tau_star, color="black", ls="--", lw=1)
@@ -332,9 +339,10 @@ def main():
             ax.grid(alpha=0.3)
             ax.legend()
     save_fig(fig, OUT_DIR / "calibration_accept_reject.png")
-    save_csv(OUT_DIR / "accept_reject.csv", ar_rows)
-    save_csv(OUT_DIR / "domain_shift.csv", shift_rows)
+    return shift_rows, ar_rows, corpus_stats, reliability_examples
 
+
+def plot_domain_shift(shift_rows):
     shift_lookup = {(r["tokenizer"], r["split"], r["model"]): r for r in shift_rows}
     fig, (ax_nll, ax_ece) = plt.subplots(1, 2, figsize=(11, 4))
     xs, bw = np.arange(len(MODEL_NAMES)), 0.19
@@ -346,30 +354,54 @@ def main():
     ]
     for i, (tok, split, color, label) in enumerate(series):
         offset = (i - 1.5) * bw
-        nll = [shift_lookup[(tok, split, m)]["tok_nll"] for m in MODEL_NAMES]
-        ece = [shift_lookup[(tok, split, m)]["ece"] for m in MODEL_NAMES]
-        ax_nll.bar(xs + offset, nll, bw, color=color, label=label)
-        ax_ece.bar(xs + offset, ece, bw, color=color, label=label)
-    ax_nll.set(ylabel="Token-level NLL (nats)", title="In-Domain vs. Gutenberg Shift (NLL)")
+        ax_nll.bar(xs + offset, [shift_lookup[(tok, split, m)]["tok_nll"] for m in MODEL_NAMES], bw, color=color, label=label)
+        ax_ece.bar(xs + offset, [shift_lookup[(tok, split, m)]["ece"] for m in MODEL_NAMES], bw, color=color, label=label)
+    ax_nll.set(ylabel="Token-level NLL (nats)", title="In-Domain vs. Gutenberg Shift (NLL)", ylim=(0, 7))
     ax_ece.set(ylabel="Expected Calibration Error (ECE)", title="Calibration Under Shift")
     for ax in (ax_nll, ax_ece):
         ax.set(xticks=xs, xticklabels=[m.title() for m in MODEL_NAMES])
         ax.grid(alpha=0.3)
-    ax_nll.set_ylim(0, 7)
     ax_nll.legend(loc="upper left", ncol=2)
     ax_ece.legend(loc="upper left")
     save_fig(fig, OUT_DIR / "domain_shift.png")
+    return shift_lookup
 
-    step_summary = {}
-    for r in step_seq_rows:
-        step_summary[f"{r['tokenizer']}_{r['split']}"] = {
-            "step": r["step_tok_nll"], "seq": r["seq_tok_nll"],
-            "wins": r["step_beats_seq_doc_rate"],
+
+def main():
+    data = load_shakespeare()
+    val_raw = data["splits"]["validation"]
+    gut_raw = split_passages(load_gutenberg_text(GUTENBERG_PATH))
+    tokenizers, models = fit_models(data, gut_raw)
+
+    weight_rows, weights, ensembles = run_weight_tuning(models, tokenizers)
+    save_csv(OUT_DIR / "weights_tuning.csv", weight_rows)
+    plot_weight_tuning(weight_rows, weights)
+
+    var_examples, var_corpus = run_variance_decomposition(models, weights, tokenizers)
+    save_csv(OUT_DIR / "variance_examples.csv", var_examples)
+    plot_variance_decomposition(var_examples)
+
+    step_seq_rows, gaps = run_step_vs_sequence(models, weights, tokenizers)
+    save_csv(OUT_DIR / "step_vs_sequence.csv", step_seq_rows)
+    plot_step_vs_sequence(step_seq_rows, gaps)
+
+    shift_rows, ar_rows, corpus_stats, reliability_examples = run_shift_and_calibration(
+        models, ensembles, tokenizers, val_raw, gut_raw
+    )
+    save_csv(OUT_DIR / "accept_reject.csv", ar_rows)
+    save_csv(OUT_DIR / "domain_shift.csv", shift_rows)
+    shift_lookup = plot_domain_shift(shift_rows)
+
+    step_summary = {
+        f"{r['tokenizer']}_{r['split']}": {
+            "step": r["step_tok_nll"], "seq": r["seq_tok_nll"], "wins": r["step_beats_seq_doc_rate"]
         }
-    shift_summary = {}
-    for (tok, split, model), row in shift_lookup.items():
-        if model == "ensemble":
-            shift_summary[f"{tok}_{split}"] = {k: row[k] for k in ("tok_nll", "tok_ppl", "ece")}
+        for r in step_seq_rows
+    }
+    shift_summary = {
+        f"{tok}_{split}": {k: row[k] for k in ("tok_nll", "tok_ppl", "ece")}
+        for (tok, split, model), row in shift_lookup.items() if model == "ensemble"
+    }
     save_json(OUT_DIR / "summary.json", {
         "config": {
             "split": "validation vs. Project Gutenberg Pride and Prejudice (test untouched)",

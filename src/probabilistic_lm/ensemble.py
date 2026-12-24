@@ -40,10 +40,7 @@ class WeightedNGramEnsemble:
 
     def prob(self, target_id, history=()):
         """Return scalar mixture probability sum_m w_m * P_m(target_id | history)."""
-        total = 0.0
-        for w, m in zip(self.weights, self.models):
-            total += float(w) * m.prob(target_id, history)
-        return total
+        return sum(float(w) * m.prob(target_id, history) for w, m in zip(self.weights, self.models))
 
     def predict_probs(self, history=()):
         """Return next-token mixture distribution as a length-V NumPy array."""
@@ -55,10 +52,7 @@ class WeightedNGramEnsemble:
 
     def make_prob_fn(self):
         """Return a context-cached next_probs(history) callable for corpus evaluation."""
-        components = []
-        for w, m in zip(self.weights, self.models):
-            if w > 0.0:
-                components.append((float(w), make_prob_fn(m)))
+        components = [(float(w), make_prob_fn(m)) for w, m in zip(self.weights, self.models) if w > 0.0]
         ctx_len = self.order - 1
         cache_size = 4096 if self.vocab_size <= 256 else 2048
 
@@ -82,12 +76,10 @@ class WeightedNGramEnsemble:
 def collect_component_probs(models, encoded_passages, include_eos=True):
     """Collect per-token probabilities P_m(x_t | h_t) as a (T, M) matrix."""
     ctx_len = max(m.order for m in models) - 1
-    rows = []
-    for history, target in _iter_steps(encoded_passages, ctx_len, include_eos):
-        row = []
-        for m in models:
-            row.append(m.prob(target, history))
-        rows.append(row)
+    rows = [
+        [m.prob(target, history) for m in models]
+        for history, target in _iter_steps(encoded_passages, ctx_len, include_eos)
+    ]
     if not rows:
         raise ValueError("encoded_passages must contain at least one non-empty passage")
     return np.asarray(rows, dtype=float)
@@ -96,10 +88,7 @@ def collect_component_probs(models, encoded_passages, include_eos=True):
 def fit_weights_em(prob_matrix, init_weights=None, max_iter=500, tol=1e-10):
     """Find simplex weights minimizing mixture NLL via EM updates."""
     P = np.asarray(prob_matrix, dtype=float)
-    if init_weights is None:
-        w = np.full(P.shape[1], 1.0 / P.shape[1], dtype=float)
-    else:
-        w = np.asarray(init_weights, dtype=float)
+    w = np.full(P.shape[1], 1.0 / P.shape[1]) if init_weights is None else np.asarray(init_weights, dtype=float)
     w = w / float(np.sum(w))
 
     for _ in range(max_iter):
@@ -108,14 +97,13 @@ def fit_weights_em(prob_matrix, init_weights=None, max_iter=500, tol=1e-10):
             raise ValueError("Mixture assigned zero probability to a token")
         responsibilities = (P * w) / mix[:, None]
         w_new = np.mean(responsibilities, axis=0)
-        delta = float(np.max(np.abs(w_new - w)))
-        w = w_new
-        if delta < tol:
+        if float(np.max(np.abs(w_new - w))) < tol:
+            w = w_new
             break
+        w = w_new
 
     w = w / float(np.sum(w))
-    nll = float(-np.mean(np.log(P @ w)))
-    return w, nll
+    return w, float(-np.mean(np.log(P @ w)))
 
 
 def indicator_variance_decomposition(model_probs, weights):
@@ -126,13 +114,12 @@ def indicator_variance_decomposition(model_probs, weights):
     total_var = mean_p * (1.0 - mean_p)
     within_var = float(np.sum(w * p * (1.0 - p)))
     between_var = float(np.sum(w * (p - mean_p) ** 2))
-    between_share = between_var / total_var if total_var > 0.0 else 0.0
     return {
         "mean": mean_p,
         "total_var": total_var,
         "within_var": within_var,
         "between_var": between_var,
-        "between_share": between_share,
+        "between_share": between_var / total_var if total_var > 0.0 else 0.0,
     }
 
 
@@ -140,13 +127,11 @@ def corpus_indicator_variance(models, weights, encoded_passages, token_id, inclu
     """Average the indicator variance decomposition across all positions of a corpus."""
     ctx_len = max(m.order for m in models) - 1
 
-    # Only history changes for a fixed indicator. Reuse each context's component probabilities.
     @lru_cache(maxsize=16384)
     def indicator_probs(history):
         return [m.prob(token_id, history) for m in models]
 
-    steps = _iter_steps(encoded_passages, ctx_len, include_eos)
-    rows = [indicator_probs(tuple(history)) for history, _ in steps]
+    rows = [indicator_probs(tuple(h)) for h, _ in _iter_steps(encoded_passages, ctx_len, include_eos)]
     if not rows:
         raise ValueError("encoded_passages must contain at least one non-empty passage")
 
@@ -156,14 +141,13 @@ def corpus_indicator_variance(models, weights, encoded_passages, token_id, inclu
     mean_total = float(np.mean(mean_p * (1.0 - mean_p)))
     mean_within = float(np.mean((P * (1.0 - P)) @ w))
     mean_between = float(np.mean(((P - mean_p[:, None]) ** 2) @ w))
-    between_share = mean_between / mean_total if mean_total > 0.0 else 0.0
     return {
         "num_tokens": len(P),
         "mean_p": float(np.mean(mean_p)),
         "mean_total_var": mean_total,
         "mean_within_var": mean_within,
         "mean_between_var": mean_between,
-        "between_share": between_share,
+        "between_share": mean_between / mean_total if mean_total > 0.0 else 0.0,
     }
 
 
@@ -181,37 +165,40 @@ def step_mixture_sequence_log_prob(models, weights, passage, include_eos=True):
     ctx_len = max(m.order for m in models) - 1
     total_log_p = 0.0
     for history, target in _iter_steps([passage], ctx_len, include_eos):
-        p_mix = 0.0
-        for w, m in zip(weights, models):
-            p_mix += float(w) * m.prob(target, history)
+        p_mix = sum(float(w) * m.prob(target, history) for w, m in zip(weights, models))
         if p_mix <= 0.0:
             return -math.inf
         total_log_p += math.log(p_mix)
     return total_log_p
 
 
+def _sequence_posterior(model_lps, weights):
+    log_terms = np.array([
+        math.log(float(w)) + lp if (w > 0.0 and math.isfinite(lp)) else -math.inf
+        for w, lp in zip(weights, model_lps)
+    ], dtype=float)
+    total_lp = logsumexp(log_terms)
+    posterior = np.exp(log_terms - total_lp) if math.isfinite(total_lp) else np.zeros(len(model_lps))
+    return total_lp, posterior
+
+
 def sequence_mixture_log_prob(models, weights, passage, include_eos=True):
     """Compute log(sum_m w_m * P_m(x_1:L)) and posterior model responsibilities."""
-    model_lps = [m.sequence_log_prob(passage, include_eos=include_eos) for m in models]
-    model_lps = np.array(model_lps, dtype=float)
+    model_lps = np.array([m.sequence_log_prob(passage, include_eos=include_eos) for m in models], dtype=float)
     total_lp, posterior = _sequence_posterior(model_lps, weights)
     return total_lp, posterior, model_lps
 
 
-def _sequence_posterior(model_lps, weights):
-    log_terms = []
-    for w, lp in zip(weights, model_lps):
-        if w > 0.0 and math.isfinite(lp):
-            log_terms.append(math.log(float(w)) + lp)
-        else:
-            log_terms.append(-math.inf)
-    log_terms = np.array(log_terms, dtype=float)
-    total_lp = logsumexp(log_terms)
-    if math.isfinite(total_lp):
-        posterior = np.exp(log_terms - total_lp)
-    else:
-        posterior = np.zeros(len(model_lps), dtype=float)
-    return total_lp, posterior
+def _passage_step_and_model_lps(passage, ctx_len, include_eos, n_models, step_logs):
+    """Accumulate step-mixture log-prob and per-model log-probs for one passage."""
+    lp_step = 0.0
+    model_lps = [0.0] * n_models
+    for history, target in _iter_steps([passage], ctx_len, include_eos):
+        step_log, comp_logs = step_logs(tuple(history), target)
+        lp_step += step_log
+        for i, log_p in enumerate(comp_logs):
+            model_lps[i] += log_p
+    return lp_step, model_lps
 
 
 def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True):
@@ -221,49 +208,34 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
 
     @lru_cache(maxsize=32768)
     def step_logs(history, target):
-        # Both passage mixtures use the same frozen conditional probabilities at each target.
         probs = [m.prob(target, history) for m in models]
-        mix = 0.0
-        for w, p in zip(weights, probs):
-            mix += w * p
+        mix = sum(w * p for w, p in zip(weights, probs))
         return -nll_from_prob(mix), [-nll_from_prob(p) for p in probs]
 
-    total_tokens = 0
-    step_nll = 0.0
-    seq_nll = 0.0
-    per_doc = []
-    all_model_lps = []
-
+    total_tokens, step_nll, seq_nll = 0, 0.0, 0.0
+    per_doc, all_model_lps = [], []
     for passage in encoded_passages:
         if not passage:
             continue
         n = len(passage) + int(include_eos)
-        lp_step = 0.0
-        model_lps = [0.0] * len(models)
-        for history, target in _iter_steps([passage], ctx_len, include_eos):
-            step_log, component_logs = step_logs(tuple(history), target)
-            lp_step += step_log
-            for i, log_p in enumerate(component_logs):
-                model_lps[i] += log_p
-        all_model_lps.append(model_lps)
+        lp_step, model_lps = _passage_step_and_model_lps(passage, ctx_len, include_eos, len(models), step_logs)
         lp_seq, post = _sequence_posterior(model_lps, weights)
+        all_model_lps.append(model_lps)
         total_tokens += n
         step_nll -= lp_step
         seq_nll -= lp_seq
-        gap = 0.0 if lp_seq == lp_step else (lp_step - lp_seq) / n
         per_doc.append({
             "num_tokens": n,
             "step_nll": -lp_step / n,
             "seq_nll": -lp_seq / n,
             "posterior": post.tolist(),
-            "gap_seq_minus_step": gap,
+            "gap_seq_minus_step": 0.0 if lp_seq == lp_step else (lp_step - lp_seq) / n,
         })
 
     if total_tokens == 0:
         raise ValueError("encoded_passages must contain at least one non-empty passage")
 
     posts = np.array([d["posterior"] for d in per_doc], dtype=float)
-    step_wins = [d["step_nll"] < d["seq_nll"] for d in per_doc]
     return {
         "num_docs": len(per_doc),
         "num_tokens": total_tokens,
@@ -272,7 +244,7 @@ def compare_step_vs_sequence(models, weights, encoded_passages, include_eos=True
         "seq_tok_nll": seq_nll / total_tokens,
         "mean_posterior": np.mean(posts, axis=0).tolist(),
         "mean_max_posterior": float(np.mean(np.max(posts, axis=1))),
-        "step_beats_seq_doc_rate": float(np.mean(step_wins)),
+        "step_beats_seq_doc_rate": float(np.mean([d["step_nll"] < d["seq_nll"] for d in per_doc])),
         "per_doc": per_doc,
     }
 
@@ -282,8 +254,7 @@ def collect_top1_predictions(model, encoded_passages, include_eos=True, seed=Non
     prob_fn = make_prob_fn(model)
     ctx_len = model.order - 1 if hasattr(model, "order") else 1
     rng = np.random.default_rng(seed) if seed is not None else None
-    confs = []
-    hits = []
+    confs, hits = [], []
     for history, target in _iter_steps(encoded_passages, ctx_len, include_eos):
         probs = np.asarray(prob_fn(history), dtype=float)
         pred_id = pick_greedy_id(probs, rng=rng)
@@ -303,28 +274,19 @@ def calibration_metrics(confidences, correct, num_bins=10):
         raise ValueError("confidences and correct must be non-empty and have the same length")
 
     edges = np.linspace(0.0, 1.0, num_bins + 1)
-    ece = 0.0
-    bins = []
+    ece, bins = 0.0, []
     for b in range(num_bins):
-        lo = float(edges[b])
-        hi = float(edges[b + 1])
-        if b == num_bins - 1:
-            mask = (conf >= lo) & (conf <= 1.0 + 1e-12)
-        else:
-            mask = (conf >= lo) & (conf < hi)
+        lo, hi = float(edges[b]), float(edges[b + 1])
+        mask = (conf >= lo) & (conf <= 1.0 + 1e-12 if b == num_bins - 1 else conf < hi)
         count = int(np.sum(mask))
-        mean_conf = float(np.mean(conf[mask])) if count > 0 else None
-        mean_acc = float(np.mean(corr[mask])) if count > 0 else None
-        gap = abs(mean_acc - mean_conf) if count > 0 else None
-        if count > 0:
+        mean_conf = float(np.mean(conf[mask])) if count else None
+        mean_acc = float(np.mean(corr[mask])) if count else None
+        gap = abs(mean_acc - mean_conf) if count else None
+        if count:
             ece += (count / n) * gap
         bins.append({
-            "bin_low": lo,
-            "bin_high": hi,
-            "count": count,
-            "mean_conf": mean_conf,
-            "mean_acc": mean_acc,
-            "gap": gap,
+            "bin_low": lo, "bin_high": hi, "count": count,
+            "mean_conf": mean_conf, "mean_acc": mean_acc, "gap": gap,
         })
 
     return {

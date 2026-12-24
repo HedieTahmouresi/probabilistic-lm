@@ -36,25 +36,22 @@ def sample_sequences_with_weights(
     sequences = np.empty((num_samples, length), dtype=np.int64)
     weights = np.ones(num_samples, dtype=float)
 
-    # Batch samples that share the same generated prefix so large N x trials stays fast.
+    # Group samples by shared prefix so large N x trials stays fast.
     prefix_groups = {(): np.arange(num_samples, dtype=np.int64)}
     for step in range(length):
         next_groups = {}
         for prefix, idx in prefix_groups.items():
             history = prompt + prefix
             p_dist = target_fn(history)
-            if proposal_fn is None:
-                draws = rng.choice(len(p_dist), size=len(idx), p=p_dist)
-            else:
-                q_dist = proposal_fn(history, step)
-                draws = rng.choice(len(q_dist), size=len(idx), p=q_dist)
+            q_dist = p_dist if proposal_fn is None else proposal_fn(history, step)
+            draws = rng.choice(len(q_dist), size=len(idx), p=q_dist)
+            if proposal_fn is not None:
                 weights[idx] *= p_dist[draws] / q_dist[draws]
 
             sequences[idx, step] = draws
             if step + 1 < length:
                 for tok in np.unique(draws):
-                    mask = draws == tok
-                    next_groups[prefix + (int(tok),)] = idx[mask]
+                    next_groups[prefix + (int(tok),)] = idx[draws == tok]
         prefix_groups = next_groups
 
     return sequences, weights
@@ -92,9 +89,7 @@ def make_temp_proposal(model, temperature):
 
 def importance_sampling_estimate(f_vals, weights):
     """Compute unbiased Importance Sampling estimate (1 / N) * sum(w_i * f_i)."""
-    w = np.asarray(weights, dtype=float)
-    f = np.asarray(f_vals, dtype=float)
-    return float(np.mean(w * f))
+    return float(np.mean(np.asarray(weights, dtype=float) * np.asarray(f_vals, dtype=float)))
 
 
 def trial_summary(estimates, true_value):
@@ -111,19 +106,22 @@ def trial_summary(estimates, true_value):
     }
 
 
-def per_example_grad_norms(model, x, y):
-    """Compute ||g_n(W)||_F = ||p(x_n) - e_{y_n}||_2 for each SoftmaxBigram pair."""
-    x = np.asarray(x, dtype=np.int64)
-    y = np.asarray(y, dtype=np.int64)
+def _per_example_diffs(model, x, y):
+    """Return p(x_n) - e_{y_n} for each SoftmaxBigram pair."""
     diff = model.predict_probs()[x]
     diff[np.arange(len(x)), y] -= 1.0
-    return np.linalg.norm(diff, axis=1)
+    return diff
+
+
+def per_example_grad_norms(model, x, y):
+    """Compute ||g_n(W)||_F = ||p(x_n) - e_{y_n}||_2 for each SoftmaxBigram pair."""
+    x, y = np.asarray(x, dtype=np.int64), np.asarray(y, dtype=np.int64)
+    return np.linalg.norm(_per_example_diffs(model, x, y), axis=1)
 
 
 def minibatch_gradient(model, x, y, batch_size, rng, replace=False):
     """Estimate the full gradient using a uniform mini-batch of size batch_size."""
-    x = np.asarray(x, dtype=np.int64)
-    y = np.asarray(y, dtype=np.int64)
+    x, y = np.asarray(x, dtype=np.int64), np.asarray(y, dtype=np.int64)
     idx = rng.choice(len(x), size=batch_size, replace=replace)
     _, grad = model.loss_and_grad(x[idx], y[idx])
     return grad
@@ -133,14 +131,12 @@ def weighted_gradient_estimate(
     model, x, y, sample_probs, batch_size, rng, use_is_weights=True
 ):
     """Estimate the gradient under non-uniform sampling q, with or without 1/(N*q_i) weights."""
-    x = np.asarray(x, dtype=np.int64)
-    y = np.asarray(y, dtype=np.int64)
+    x, y = np.asarray(x, dtype=np.int64), np.asarray(y, dtype=np.int64)
     q = np.asarray(sample_probs, dtype=float)
     n = len(x)
     idx = rng.choice(n, size=batch_size, replace=True, p=q)
 
-    diff = model.predict_probs()[x[idx]]
-    diff[np.arange(batch_size), y[idx]] -= 1.0
+    diff = _per_example_diffs(model, x[idx], y[idx])
     if use_is_weights:
         diff *= (1.0 / (n * q[idx]))[:, None]
 
@@ -151,11 +147,9 @@ def weighted_gradient_estimate(
 
 def expected_biased_gradient(model, x, y, sample_probs):
     """Compute E_q[g_i(W)] = sum_n q_n * g_n(W) for non-uniform sampling without IS weights."""
-    x = np.asarray(x, dtype=np.int64)
-    y = np.asarray(y, dtype=np.int64)
+    x, y = np.asarray(x, dtype=np.int64), np.asarray(y, dtype=np.int64)
     q = np.asarray(sample_probs, dtype=float)
-    diff = model.predict_probs()[x]
-    diff[np.arange(len(x)), y] -= 1.0
+    diff = _per_example_diffs(model, x, y)
     grad = np.zeros_like(model.W)
     np.add.at(grad, x, diff * q[:, None])
     return grad
@@ -173,8 +167,7 @@ def theoretical_minibatch_variance(norms, exact_grad, batch_size, replace=True):
         raise ValueError("batch size cannot exceed population size without replacement")
     if batch_size == n:
         return 0.0
-    fpc = (n - batch_size) / (n - 1)
-    return fpc * single_var / batch_size
+    return ((n - batch_size) / (n - 1)) * single_var / batch_size
 
 
 def theoretical_is_grad_variance(norms, exact_grad, sample_probs, batch_size):

@@ -14,26 +14,17 @@ _STD_NORMAL = NormalDist(0.0, 1.0)
 def collect_passage_nlls(model, encoded_passages, include_eos=True):
     """Return a list of 1D arrays holding per-token NLL (-ln p) for each non-empty passage."""
     ctx_len = model.order - 1 if hasattr(model, "order") else 1
-    if hasattr(model, "prob"):
-        prob = model.prob
-    else:
-        prob_fn = make_prob_fn(model)
-
-        def prob(target, history):
-            return prob_fn(history)[target]
+    prob = model.prob if hasattr(model, "prob") else (lambda t, h, fn=make_prob_fn(model): fn(h)[t])
 
     passage_nlls = []
     for passage in encoded_passages:
         if not passage:
             continue
-        seq = [BOS_ID] * ctx_len + list(passage)
-        if include_eos:
-            seq.append(EOS_ID)
-        losses = []
-        for pos in range(ctx_len, len(seq)):
-            history = seq[pos - ctx_len : pos]
-            target = seq[pos]
-            losses.append(nll_from_prob(float(prob(target, history))))
+        seq = [BOS_ID] * ctx_len + list(passage) + ([EOS_ID] if include_eos else [])
+        losses = [
+            nll_from_prob(float(prob(seq[pos], seq[pos - ctx_len : pos])))
+            for pos in range(ctx_len, len(seq))
+        ]
         passage_nlls.append(np.asarray(losses, dtype=float))
     if not passage_nlls:
         raise ValueError("encoded_passages must contain at least one non-empty passage")
@@ -53,14 +44,14 @@ def block_means(values, block_size):
 
 def paired_bootstrap_ci(losses_a, losses_b, num_resamples=5000, alpha=0.05, weights=None, rng=None):
     """Block-level paired bootstrap percentile CI for Delta = L_A - L_B (negative means A wins)."""
-    a = np.asarray(losses_a, dtype=float)
-    b = np.asarray(losses_b, dtype=float)
+    a, b = np.asarray(losses_a, dtype=float), np.asarray(losses_b, dtype=float)
     if len(a) == 0 or len(a) != len(b):
         raise ValueError("losses_a and losses_b must be non-empty and have the same length")
     n = len(a)
     w = np.ones(n, dtype=float) if weights is None else np.asarray(weights, dtype=float)
     if len(w) != n or np.any(w <= 0.0):
         raise ValueError("weights must be positive and match losses length")
+
     weighted_diffs = w * (a - b)
     observed = float(np.sum(weighted_diffs) / np.sum(w))
     rng = np.random.default_rng() if rng is None else rng
@@ -77,38 +68,27 @@ def paired_bootstrap_ci(losses_a, losses_b, num_resamples=5000, alpha=0.05, weig
 
 def paired_t_test(losses_a, losses_b, alpha=0.05):
     """Two-sided paired t-test on block differences d_b = L_A(b) - L_B(b)."""
-    a = np.asarray(losses_a, dtype=float)
-    b = np.asarray(losses_b, dtype=float)
+    a, b = np.asarray(losses_a, dtype=float), np.asarray(losses_b, dtype=float)
     if len(a) < 2 or len(a) != len(b):
         raise ValueError("Need at least 2 paired blocks of equal length")
     diffs = a - b
-    n = len(diffs)
-    df = n - 1
+    n, df = len(diffs), len(diffs) - 1
     mean_diff = float(np.mean(diffs))
     sd_diff = float(np.std(diffs, ddof=1))
     se = sd_diff / math.sqrt(n)
     if sd_diff == 0.0:
         t_stat = 0.0 if mean_diff == 0.0 else math.copysign(math.inf, mean_diff)
         p_val = 1.0 if mean_diff == 0.0 else 0.0
-        cohen_d = t_stat
-        half_w = 0.0
+        cohen_d, half_w = t_stat, 0.0
     else:
         t_stat = mean_diff / se
         p_val = float(2.0 * stats.t.sf(abs(t_stat), df))
         cohen_d = mean_diff / sd_diff
         half_w = float(stats.t.ppf(1.0 - alpha / 2.0, df)) * se
-    ci_low = mean_diff - half_w
-    ci_high = mean_diff + half_w
     return {
-        "mean_diff": mean_diff,
-        "sd_diff": sd_diff,
-        "se": se,
-        "t_stat": t_stat,
-        "df": df,
-        "p_value": p_val,
-        "cohen_d": cohen_d,
-        "ci_low": ci_low,
-        "ci_high": ci_high,
+        "mean_diff": mean_diff, "sd_diff": sd_diff, "se": se,
+        "t_stat": t_stat, "df": df, "p_value": p_val, "cohen_d": cohen_d,
+        "ci_low": mean_diff - half_w, "ci_high": mean_diff + half_w,
     }
 
 
@@ -147,39 +127,30 @@ def required_blocks_for_power(effect_size, sd_diff, target_power=0.80, alpha=0.0
 
 def _binomial_two_sided_half_p(k, m):
     log_start = math.lgamma(m + 1) - m * math.log(2.0)
-    tail = 0.0
-    for i in range(min(k, m - k) + 1):
-        tail += math.exp(log_start - math.lgamma(i + 1) - math.lgamma(m - i + 1))
+    tail = sum(
+        math.exp(log_start - math.lgamma(i + 1) - math.lgamma(m - i + 1))
+        for i in range(min(k, m - k) + 1)
+    )
     return min(1.0, 2.0 * tail)
 
 
 def mcnemar_test(correct_a, correct_b, continuity=True):
     """McNemar's test (exact binomial + asymptotic chi^2_1) for paired binary outcomes."""
-    a = np.asarray(correct_a, dtype=bool)
-    b = np.asarray(correct_b, dtype=bool)
+    a, b = np.asarray(correct_a, dtype=bool), np.asarray(correct_b, dtype=bool)
     if len(a) == 0 or len(a) != len(b):
         raise ValueError("correct_a and correct_b must be non-empty and have the same length")
-    n11 = int(np.sum(a & b))
-    n10 = int(np.sum(a & ~b))
-    n01 = int(np.sum(~a & b))
-    n00 = int(np.sum(~a & ~b))
+    n11, n10 = int(np.sum(a & b)), int(np.sum(a & ~b))
+    n01, n00 = int(np.sum(~a & b)), int(np.sum(~a & ~b))
     n_disc = n10 + n01
     if n_disc == 0:
-        chi2 = 0.0
-        p_chi2 = 1.0
+        chi2, p_chi2 = 0.0, 1.0
     else:
         num = max(0.0, abs(n10 - n01) - (1.0 if continuity else 0.0))
         chi2 = (num * num) / n_disc
         p_chi2 = math.erfc(math.sqrt(chi2 / 2.0))
     return {
-        "n11": n11,
-        "n10": n10,
-        "n01": n01,
-        "n00": n00,
-        "n_discordant": n_disc,
-        "chi2": chi2,
-        "p_chi2": p_chi2,
-        "p_exact": _binomial_two_sided_half_p(n10, n_disc),
+        "n11": n11, "n10": n10, "n01": n01, "n00": n00, "n_discordant": n_disc,
+        "chi2": chi2, "p_chi2": p_chi2, "p_exact": _binomial_two_sided_half_p(n10, n_disc),
     }
 
 
@@ -204,15 +175,13 @@ def block_se_and_vif(token_diffs, block_sizes):
     for m in block_sizes:
         means = block_means(arr, m)
         n_blocks = len(means)
-        se_block = float(np.std(means, ddof=1) / math.sqrt(n_blocks))
+        block_sd = float(np.std(means, ddof=1))
+        se_block = block_sd / math.sqrt(n_blocks)
         vif = (se_block / se_token) ** 2 if se_token > 0.0 else 1.0
         rows.append({
-            "block_size": int(m),
-            "num_blocks": n_blocks,
-            "mean_diff": float(np.mean(means)),
-            "block_sd": float(np.std(means, ddof=1)),
-            "se": se_block,
-            "vif": vif,
+            "block_size": int(m), "num_blocks": n_blocks,
+            "mean_diff": float(np.mean(means)), "block_sd": block_sd,
+            "se": se_block, "vif": vif,
             "n_eff": n_tokens / vif if vif > 0.0 else float(n_tokens),
         })
     return rows
